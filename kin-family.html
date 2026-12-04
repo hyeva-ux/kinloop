@@ -51,7 +51,7 @@ function found(t){const a=t.agent;if(!a)return null;if(a.state==='working'||a.st
   const ul=el('ul');((c&&c.lines.length)?c.lines:a.answer.split('\n').slice(0,4)).forEach(l=>ul.append(el('li',null,l)));f.append(ul);
   if(c&&c.issue){const i=el('div','issue');i.append(el('i',null,'!'),document.createTextNode(c.issue));f.append(i)}
   if(c&&c.next)f.append(el('div','next','When you approve: '+c.next));if(a.url){const l=el('a',null,'See how it was found');l.href=a.url;l.target='_blank';l.rel='noopener';f.append(l)}return f}
-function draw(v){const sig=JSON.stringify([me,v.state,v.tasks.map(t=>[t.owner,t.state,t.by,t.agent&&t.agent.state,t.agent&&t.agent.check&&1]),v.told]);if(sig===last)return;last=sig;
+function draw(v){const sig=JSON.stringify([me,v.callback,v.state,v.tasks.map(t=>[t.owner,t.state,t.by,t.agent&&t.agent.state,t.agent&&t.agent.check&&1]),v.told]);if(sig===last)return;last=sig;
   if(!me||!v.family.some(p=>p.name===me))return pick(v);const app=$('app');app.textContent='';
   if(v.state!=='ready'){app.append(el('h1',null,v.state==='live'?v.parent+' is on her call now':'Reading '+v.parent+'’s call…'),el('p','wait','Your jobs will appear here in a moment.'));return}
   const c=v.checkin;app.append(el('h1',null,'Morning, '+me));const sum=el('p','sum',c.summary||'');app.append(sum);
@@ -66,7 +66,7 @@ function draw(v){const sig=JSON.stringify([me,v.state,v.tasks.map(t=>[t.owner,t.
       go.onclick=async()=>{go.disabled=true;try{draw(await post('confirm',{s:S,task:t.id,name:me}))}catch(e){go.disabled=false;alert(e.message)}};pa.onclick=async()=>{pa.disabled=true;try{await post('chase',{s:S,task:t.id});last='';tick()}catch(e){pa.disabled=false}};a.append(go,pa);k.append(a)}
     app.append(k)});
   if(rest.length){app.append(el('h2',null,'Everyone else'));rest.forEach(t=>{const r=el('div','other'),d=el('div');d.append(document.createTextNode(t.what),el('em',null,t.state==='confirmed'?'✓ '+t.by+' has it':t.agent&&t.agent.state==='working'?'Agent working for '+t.owner:'With '+t.owner));r.append(el('span','av',t.owner.slice(0,1).toUpperCase()),d);app.append(r)})}
-  if(v.told){const b=el('div','told');b.append(el('small',null,'Kinloop has told '+v.parent+':'),el('p',null,v.told.replace(/^.*?in hand\.\s*/,'')));app.append(b)}
+  if(v.told){const b=el('div','told');b.append(el('small',null,v.callback==='done'?'\u2713 Kinloop rang '+v.parent+' and told her:':v.callback?'Kinloop is ringing '+v.parent+' with this:':'Kinloop will ring '+v.parent+' with this:'),el('p',null,v.told.replace(/^.*?in hand\.\s*/,'')));app.append(b)}
   const sw=el('button','pass','Not '+me+'? Switch');sw.style.marginTop='26px';sw.onclick=()=>{me='';try{sessionStorage.removeItem('kin.who')}catch(e){}last='';draw(v)};app.append(sw)}
 async function tick(){if(busy)return;busy=true;try{if(!S){const l=await post('latest');if(!l.s){$('app').textContent='';$('app').append(el('p','wait','No call yet this morning.'));return}S=l.s}const v=await post('state',{s:S});$('when').textContent=new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});draw(v)}
   catch(e){$('app').textContent='';$('app').append(el('p','wait',e.message))}finally{busy=false}}
