@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kinloop · Family</title>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* What Emma or James sees on their own phone: Mum's morning, their jobs, what the agent found, and one button to take it. */
+:root{--acc:#B9A2FF;--soft:#A6A6AD;--faint:#6A6A72;--line:#1F1F23;--green:#30D158;--red:#FF453A;--f:"Onest",system-ui,sans-serif}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0}
+body{background:#000;color:#fff;font:400 17px/1.45 var(--f);padding:max(22px,env(safe-area-inset-top)) 20px max(30px,env(safe-area-inset-bottom));max-width:560px;margin:0 auto}
+button{font:inherit;color:inherit;border:none;background:none;cursor:pointer;padding:0}button:focus-visible{outline:3px solid var(--acc);outline-offset:3px;border-radius:99px}button:disabled{opacity:.45}
+.top{display:flex;align-items:baseline;gap:10px}.mark{font:700 24px var(--f);letter-spacing:-.03em;color:var(--acc)}.top span{margin-left:auto;color:var(--faint);font-size:14px}
+h1{font:700 32px/1.1 var(--f);letter-spacing:-.03em;margin:22px 0 10px}
+.who{display:flex;flex-direction:column;gap:12px;margin-top:26px}.who button{display:flex;align-items:center;gap:14px;padding:18px;border-radius:20px;background:#141417;font:600 21px var(--f);text-align:left}.who small{display:block;font:400 14px var(--f);color:var(--soft)}
+.av{flex:none;width:46px;height:46px;border-radius:50%;background:#fff;color:#000;display:grid;place-items:center;font:600 19px var(--f)}
+.sum{font:400 18px/1.45 var(--f);color:#E2E2E6}
+.facts{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}.facts span{padding:7px 13px;border-radius:99px;background:#141417;font-size:15px;color:var(--soft)}.facts span.bad{color:#fff;background:#2A2340}
+.note{margin-top:12px;font:500 17px/1.35 var(--f);color:var(--acc)}
+.alert{margin-top:16px;background:var(--red);color:#000;border-radius:18px;padding:14px 16px;font:600 17px/1.35 var(--f)}
+h2{font:600 15px var(--f);color:var(--soft);margin:30px 0 10px}
+.task{background:#111114;border-radius:22px;padding:18px;margin-bottom:12px}.task.done{opacity:.6}
+.task b{display:block;font:600 20px/1.25 var(--f);letter-spacing:-.015em}.task .why{display:block;color:var(--faint);font-size:14px;margin-top:4px}
+.found{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.found .h{font:600 16px var(--f);color:#fff}.found .h i{font-style:normal;color:var(--green);margin-right:6px}
+.found ul{margin:6px 0 0;padding:0;list-style:none;color:var(--soft);font-size:15px;line-height:1.5}.found .issue{margin-top:8px;color:#FFB454;font-size:15px}.found .issue i{font-style:normal;margin-right:6px}
+.found .next{margin-top:8px;color:var(--faint);font-size:14px}.found a{color:var(--faint);font-size:14px}
+.working{display:flex;align-items:center;gap:10px;color:var(--soft);font-size:15px;margin-top:14px}.spin{width:12px;height:12px;border-radius:50%;border:2px solid #333;border-top-color:#fff;animation:sp .9s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.acts{display:flex;gap:10px;margin-top:16px;align-items:center}.go{flex:1;padding:16px;border-radius:99px;background:#fff;color:#000;font:600 18px var(--f)}.pass{padding:16px 6px;color:var(--soft);font-size:16px}
+.state{margin-top:14px;font:500 16px var(--f);color:var(--green)}
+.other{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line);color:var(--soft);font-size:16px}.other .av{width:32px;height:32px;font-size:14px;background:#222;color:#fff}.other em{font-style:normal;display:block;font-size:14px;color:var(--faint)}
+.told{margin-top:26px;padding:20px;border-radius:22px;background:#1A1528}.told small{display:block;color:var(--soft);font-size:14px;margin-bottom:6px}.told p{margin:0;font:500 18px/1.4 var(--f);color:#fff}
+.wait{color:var(--faint);margin-top:30px;font-size:18px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="top"><span class="mark">Kinloop</span><span id="when"></span></div>
+<main id="app"><p class="wait">Loading…</p></main>
+<script src="/kin.js"></script>
+<script>
+const $=id=>document.getElementById(id),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const post=async(name,body)=>{const r=await fetch('/api/kin/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Something went wrong.');return j};
+const q=new URLSearchParams(location.search);let S=q.get('s')||'',me=q.get('who')||'',last='',busy=false;
+try{if(!me)me=sessionStorage.getItem('kin.who')||''}catch(e){}
+function pick(v){const app=$('app');app.textContent='';app.append(el('h1',null,'Who are you?'),el('p','sum','Kinloop called '+v.parent+' this morning. Pick your name to see what is yours.'));const box=el('div','who');
+  v.family.forEach(p=>{const b=el('button');b.append(el('span','av',p.name.slice(0,1).toUpperCase()));const t=el('div',null,p.name);t.append(el('small',null,p.minutes+' min away'));b.append(t);b.onclick=()=>{me=p.name;try{sessionStorage.setItem('kin.who',me)}catch(e){}last='';draw(v)};box.append(b)});app.append(box)}
+function found(t){const a=t.agent;if(!a)return null;if(a.state==='working'||a.state==='queued'){const w=el('div','working');w.append(el('span','spin'),document.createTextNode(a.state==='working'?a.label+'…':'Agent starting soon'));return w}
+  const f=el('div','found'),c=a.check;if(a.state!=='done'){f.append(el('div','h',a.answer||'The agent could not finish.'));return f}
+  const h=el('div','h');if(c&&c.matches)h.append(el('i',null,'✓'));h.append(document.createTextNode(c&&c.headline?c.headline:'Agent found'));f.append(h);
+  const ul=el('ul');((c&&c.lines.length)?c.lines:a.answer.split('\n').slice(0,4)).forEach(l=>ul.append(el('li',null,l)));f.append(ul);
+  if(c&&c.issue){const i=el('div','issue');i.append(el('i',null,'!'),document.createTextNode(c.issue));f.append(i)}
+  if(c&&c.next)f.append(el('div','next','When you approve: '+c.next));if(a.url){const l=el('a',null,'See how it was found');l.href=a.url;l.target='_blank';l.rel='noopener';f.append(l)}return f}
+function draw(v){const sig=JSON.stringify([me,v.state,v.tasks.map(t=>[t.owner,t.state,t.by,t.agent&&t.agent.state,t.agent&&t.agent.check&&1]),v.told]);if(sig===last)return;last=sig;
+  if(!me||!v.family.some(p=>p.name===me))return pick(v);const app=$('app');app.textContent='';
+  if(v.state!=='ready'){app.append(el('h1',null,v.state==='live'?v.parent+' is on her call now':'Reading '+v.parent+'’s call…'),el('p','wait','Your jobs will appear here in a moment.'));return}
+  const c=v.checkin;app.append(el('h1',null,'Morning, '+me));const sum=el('p','sum',c.summary||'');app.append(sum);
+  const facts=el('div','facts'),f=(t,bad)=>facts.append(el('span',bad?'bad':'',t));f(c.ate==='yes'?'Eaten':c.ate==='no'?'Not eaten':'Food not said',c.ate==='no');f(c.meds==='taken'?'Tablets taken':c.meds==='running_out'?'Tablets running low':c.meds==='missed'?'Tablets missed':'Tablets not said',c.meds==='running_out'||c.meds==='missed');if(c.sleep!=='unknown')f(c.sleep==='good'?'Slept well':'Slept badly',c.sleep==='poor');if(c.mood!=null)f('Mood '+c.mood+' of 5',c.mood<=2);
+  (v.voiceNotes||[]).forEach(n=>f(n.text,n.flag));app.append(facts);
+  (v.patterns||[]).filter(p=>p.key!=='open').slice(0,2).forEach(p=>app.append(el('p','note',p.text)));
+  if(c.redFlag)app.append(el('div','alert',v.parent+' mentioned '+c.redFlag+'. Kinloop told her to call 999. Ring her now.'));
+  const mine=v.tasks.filter(t=>t.owner===me),rest=v.tasks.filter(t=>t.owner!==me);
+  app.append(el('h2',null,mine.length?'Yours':'Nothing for you today'));
+  mine.forEach(t=>{const ok=t.state==='confirmed',k=el('div','task'+(ok?' done':''));k.append(el('b',null,t.what),el('span','why',(t.note?t.note+' · ':'')+t.why+' · by '+Kin.dueWords(t.due,Date.now())));const fd=found(t);if(fd)k.append(fd);
+    if(ok)k.append(el('div','state','✓ You have it'));else{const a=el('div','acts'),go=el('button','go',t.agent&&t.agent.state==='done'?'Approve':'I’ve got it'),pa=el('button','pass','Pass it on');
+      go.onclick=async()=>{go.disabled=true;try{draw(await post('confirm',{s:S,task:t.id,name:me}))}catch(e){go.disabled=false;alert(e.message)}};pa.onclick=async()=>{pa.disabled=true;try{await post('chase',{s:S,task:t.id});last='';tick()}catch(e){pa.disabled=false}};a.append(go,pa);k.append(a)}
+    app.append(k)});
+  if(rest.length){app.append(el('h2',null,'Everyone else'));rest.forEach(t=>{const r=el('div','other'),d=el('div');d.append(document.createTextNode(t.what),el('em',null,t.state==='confirmed'?'✓ '+t.by+' has it':t.agent&&t.agent.state==='working'?'Agent working for '+t.owner:'With '+t.owner));r.append(el('span','av',t.owner.slice(0,1).toUpperCase()),d);app.append(r)})}
+  if(v.told){const b=el('div','told');b.append(el('small',null,'Kinloop has told '+v.parent+':'),el('p',null,v.told.replace(/^.*?in hand\.\s*/,'')));app.append(b)}
+  const sw=el('button','pass','Not '+me+'? Switch');sw.style.marginTop='26px';sw.onclick=()=>{me='';try{sessionStorage.removeItem('kin.who')}catch(e){}last='';draw(v)};app.append(sw)}
+async function tick(){if(busy)return;busy=true;try{if(!S){const l=await post('latest');if(!l.s){$('app').textContent='';$('app').append(el('p','wait','No call yet this morning.'));return}S=l.s}const v=await post('state',{s:S});$('when').textContent=new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});draw(v)}
+  catch(e){$('app').textContent='';$('app').append(el('p','wait',e.message))}finally{busy=false}}
+tick();setInterval(tick,2000);
+</script>
+</body>
+</html>

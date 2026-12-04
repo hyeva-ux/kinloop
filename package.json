@@ -1,0 +1,8 @@
+{
+  "name": "kinloop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A morning video call for an older parent; every need gets an owner in the family, agents do the legwork, and she hears what was sorted.",
+  "scripts": { "start": "node server.js", "test": "node test.js", "eval": "node eval/run.js" },
+  "engines": { "node": ">=18" }
+}

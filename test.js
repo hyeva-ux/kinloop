@@ -1,0 +1,60 @@
+// Kinloop tests. Run: node test.js
+const assert = require('assert');
+const K = require('./kin.js');
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
+t('kinloop: red flags come from fixed words, not a model', () => { assert.strictEqual(K.redFlag('I had a fall in the night'), 'a fall'); assert.strictEqual(K.redFlag('I fell asleep early'), null); assert.strictEqual(K.redFlag('a bit of chest pain this morning'), 'chest pain'); assert.strictEqual(K.redFlag('the boiler is banging'), null); });
+t('kinloop: a model reply is cut down to a safe shape', () => { const c = K.cleanCheckin({ ate: 'maybe', meds: 'running_out', mood: 9, needs: [{ what: 'x'.repeat(300), kind: 'surgery', urgency: 'now' }, { what: '' }], summary: 'ok', diagnosis: 'flu' }, '');
+  assert.strictEqual(c.ate, 'unknown'); assert.strictEqual(c.mood, null); assert.strictEqual(c.needs.length, 1); assert.strictEqual(c.needs[0].kind, 'other'); assert.ok(c.needs[0].what.length <= 150); assert.ok(!('diagnosis' in c)); });
+t('kinloop: jobs are shared out, not piled on the nearest child', () => { const now = new Date('2026-12-05T09:02:00').getTime(), fam = [{ name: 'Emma', minutes: 45, load: 1 }, { name: 'Sophie', minutes: 10, load: 1 }, { name: 'James', minutes: 200, load: 0 }];
+  const c = K.cleanCheckin({ ate: 'yes', meds: 'running_out', needs: [{ what: 'Boiler banging', kind: 'home', urgency: 'this_week' }, { what: 'Milk and bread', kind: 'shopping', urgency: 'today' }] }, '');
+  const shown = [K.cleanShown({ kind: 'letter', date: '2026-12-10', time: '10:40', need: { what: 'Lift to the eye clinic', kind: 'transport', urgency: 'this_week' } })], tasks = K.assign(K.merge(c, shown), fam, now);
+  assert.strictEqual(tasks.length, 4); assert.strictEqual(tasks.find(x => x.kind === 'home').owner, 'James'); assert.strictEqual(tasks.find(x => x.kind === 'pharmacy').owner, 'Sophie'); assert.ok(new Set(tasks.map(x => x.owner)).size >= 2);
+  assert.strictEqual(new Date(tasks.find(x => x.kind === 'transport').due).getHours(), 10); assert.ok(/Who's doing what/.test(K.digest('Mum', c, tasks, now))); assert.ok(/BEGIN:VEVENT[\s\S]*SUMMARY:For Mum/.test(K.ics(tasks[0], 'Mum'))); });
+const later = [];
+t('kinloop: patterns count mornings, mark today\'s task instead of doubling it, and carry over what nobody confirmed', () => { const now = new Date('2026-12-05T10:00').getTime(), h = K.cleanHistory(K.seedWeek(now).map((r, i) => Object.assign(r, { ate: i > 3 ? 'no' : 'yes', sleep: i > 2 ? 'poor' : 'good', mood: i === 5 ? 2 : 3 })), now);
+  const c = K.cleanCheckin({ ate: 'no', sleep: 'poor', mood: 2, needs: [{ what: 'Bring milk', kind: 'shopping' }] }, ''), p = K.patterns(h, c, now), tasks = K.assign(K.withPatterns(c, p), [{ name: 'A', minutes: 10, load: 0 }, { name: 'B', minutes: 60, load: 0 }], now);
+  assert.deepStrictEqual(p.map(x => x.key), ['food', 'mood', 'sleep', 'open']); assert.strictEqual(p[0].text, 'Third morning this week without breakfast');
+  assert.strictEqual(tasks.filter(x => x.kind === 'shopping').length, 1); assert.strictEqual(tasks.find(x => x.kind === 'shopping').note, p[0].text); assert.ok(tasks.some(x => x.kind === 'home' && /Carried over/.test(x.note))); assert.ok(!tasks.some(x => x.kind === 'company'));
+  assert.deepStrictEqual(K.patterns([], c, now), []); assert.strictEqual(K.cleanHistory([{ d: K.dayKey(now), ate: 'no' }, { d: 'x' }, { d: '2020-01-01' }], now).length, 0); assert.strictEqual(K.record(c, tasks, now).open.length, tasks.length); });
+t('kinloop: an agent is only ever briefed to look things up, and only with a real postcode', () => { const task = { what: 'Fix the boiler "now" `rm`', kind: 'home' };
+  assert.strictEqual(K.agentBrief(task, 'nowhere'), null); assert.strictEqual(K.agentBrief({ what: 'Ring her', kind: 'company' }, 'E2 8DY'), null); assert.strictEqual(K.cleanPostcode('e28dy'), 'E2 8DY');
+  const b = K.agentBrief(task, 'e2 8dy'); assert.ok(/Never sign in, create an account, type any personal details, pay, order, book, or submit/.test(b.text) && /E2 8DY/.test(b.text) && !/`/.test(b.text)); assert.strictEqual(K.cleanAnswer('**A**\n\n\nb\nc\nd\ne\nf\ng'), 'A\nb\nc\nd\ne\nf'); assert.strictEqual(K.cleanSees({ sees: 'an elderly woman eating' }), ''); assert.strictEqual(K.cleanSees({ sees: 'eating crisps' }), 'eating crisps'); assert.ok(/tulip/.test(K.recall(K.cleanHistory(K.seedWeek(Date.now()), Date.now())))); });
+t('kinloop: talk about someone else is not an emergency, talk about yourself is', () => {
+  assert.strictEqual(K.redFlag('Did you hear, Doreen next door had a fall last week'), null); assert.strictEqual(K.redFlag('I was watching that hospital programme, a man came in with chest pain'), null);
+  assert.strictEqual(K.redFlag('I tripped on the rug and fell down but I\'m all right'), 'a fall'); assert.strictEqual(K.redFlag('My arm has gone numb and my speech feels slurred'), 'possible stroke signs'); assert.strictEqual(K.redFlag('My sister says I had a fall'), 'a fall'); });
+t('kinloop: the call is measured in counts and compared with her own usual', () => { const at = i => 1e6 + i * 3000, turns = [['agent', 'Morning'], ['user', 'Hello love, not bad at all thank you'], ['agent', 'Breakfast?'], ['user', 'Porridge and tea'], ['agent', 'Tablets?'], ['user', 'Yes']].map(([role, message], i) => ({ role, message, at: at(i) }));
+  const m = K.measure(turns); assert.deepStrictEqual([m.words, m.reply], [12, 4]); assert.strictEqual(K.measure(turns.slice(0, 2)), null);
+  const u = { words: 100, reply: 10 }, notes = K.compareVoice(m, u); assert.ok(notes.some(n => n.text === 'Talked much less than usual' && n.flag)); assert.deepStrictEqual(K.compareVoice({ words: 95, reply: 11 }, u).map(n => n.text), ['Talked much as usual']); assert.deepStrictEqual(K.compareVoice(m, null), []); });
+t('kinloop: an agent result is checked against what was asked and cut to a fixed shape', () => { assert.ok(/Hovis wholemeal/.test(K.checkPrompt({ what: 'Buy a Hovis wholemeal loaf' }, 'Basket: Hovis white')));
+  const c = K.cleanCheck({ headline: 'Basket ready', lines: ['a', 'b', 'c', 'd', 'e'], matches: false, issue: 'asked for wholemeal, got white', next: 'Pay' }); assert.deepStrictEqual([c.lines.length, c.matches, c.issue], [4, false, 'asked for wholemeal, got white']);
+  assert.strictEqual(K.cleanCheck({ matches: true, issue: 'ignored' }).issue, ''); assert.strictEqual(K.cleanCheck(null).matches, true); });
+
+// The server end to end, with the model and Telegram replaced by stand-ins.
+const { server, deps } = require('./server.js');
+const out = [], check = (name, ok) => out.push((ok ? 'ok   ' : 'FAIL ') + 'server: ' + name);
+server.listen(0, async () => { const base = 'http://localhost:' + server.address().port;
+  try {
+    check('the home page leads to Kinloop', (await fetch(base + '/', { redirect: 'manual' })).status === 302 && (await fetch(base + '/kin')).status === 200 && (await fetch(base + '/kin/mum')).status === 200 && (await fetch(base + '/kin/family')).status === 200);
+{ const sent = []; deps.env = { FEATHERLESS_API_KEY: 'test', TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_CHAT_ID: '-100' };
+  deps.fetch = async (u, o) => { if (String(u).includes('api.telegram.org')) { sent.push(String(u).split('/').pop()); return { ok: true, json: async () => ({ ok: true, result: { message_id: 7 } }) }; }
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ ate: 'yes', meds: 'running_out', sleep: 'good', mood: 3, needs: [{ what: 'Boiler is banging', kind: 'home', urgency: 'this_week', quote: 'banging noise' }], summary: 'Fine, but cold.' }) } }] }) }; };
+  const kp = (n, b) => fetch(base + '/api/kin/' + n, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+  const sid = (await (await kp('session', { parent: 'Mum', child: 'Emma', family: [{ name: 'Emma', minutes: 45, load: 1 }, { name: 'James', minutes: 200, load: 0 }] })).json()).id;
+  await kp('turn', { s: sid, role: 'agent', message: 'How did you sleep?' }); await kp('turn', { s: sid, role: 'user', message: 'Fine. The boiler is banging and I am nearly out of tablets.' }); await kp('finish', { s: sid });
+  let st; for (let i = 0; i < 20; i++) { st = await (await kp('state', { s: sid })).json(); if (st.state === 'ready') break; await new Promise(r => setTimeout(r, 30)); }
+  check('kinloop: a call becomes tasks with owners', st.state === 'ready' && st.tasks.length === 2 && st.tasks.every(x => x.owner) && st.checkin.meds === 'running_out');
+  const afterSend = await (await kp('send', { s: sid })).json(), afterChase = await (await kp('chase', { s: sid, task: st.tasks[0].id })).json(), afterOk = await (await kp('confirm', { s: sid, task: st.tasks[1].id, name: 'Emma' })).json();
+  check('kinloop: the family is told, an unclaimed task is passed on, a claimed one is recorded', afterSend.sent && sent.filter(x => x === 'sendMessage').length === 2 && afterChase.tasks[0].state === 'chased' && afterChase.tasks[0].owner !== st.tasks[0].owner && afterOk.tasks[1].state === 'confirmed');
+  check('kinloop: an unknown check-in and a foreign webhook are refused', (await kp('state', { s: 'nope' })).status === 404 && (await kp('telegram', { message: { text: '/start', chat: { id: 1 } } })).status === 403 && (await fetch(base + '/api/kin/ics?s=' + sid + '&t=' + st.tasks[0].id)).status === 200);
+  deps.env = { FEATHERLESS_API_KEY: 'test' }; }
+    { deps.env = { FEATHERLESS_API_KEY: 'test' }; deps.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ ate: 'yes', needs: [{ what: 'Buy milk', kind: 'shopping' }], summary: 's', message: 'Margaret, it\'s Kinloop. All sorted. James will bring your milk.' }) } }] }) });
+      const kp = (n, b) => fetch(base + '/api/kin/' + n, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
+      const { id } = await kp('session', { parent: 'Margaret', child: 'Emma', played: true, family: [{ name: 'James', minutes: 15, load: 0 }] }); await kp('finish', { s: id, transcript: 'Margaret: I need milk' });
+      let st; for (let i = 0; i < 20; i++) { st = await kp('state', { s: id }); if (st.state === 'ready') break; await new Promise(r => setTimeout(r, 30)); }
+      await kp('confirm', { s: id, task: st.tasks[0].id, name: 'James' }); let told = ''; for (let i = 0; i < 20 && !told; i++) { told = (await kp('state', { s: id })).told; await new Promise(r => setTimeout(r, 30)); }
+      check('when every task is taken, Margaret is told', /All sorted/.test(told));
+      check('a sample call never rings her phone', !(await kp('next', {})).s); }
+  } catch (e) { out.push('FAIL server: ' + e.message); }
+  server.close(); out.forEach(l => console.log(l)); const failed = out.filter(l => l.startsWith('FAIL')).length;
+  console.log(n + ' tests passed, ' + (out.length - failed) + ' of ' + out.length + ' server checks passed'); if (failed) process.exit(1); });

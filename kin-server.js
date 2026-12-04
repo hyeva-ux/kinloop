@@ -1,0 +1,143 @@
+// Kinloop server side: holds each check-in while it happens, reads what was said and shown, and talks to the family's Telegram group.
+// Nothing is written to disk. A check-in lives in memory for a few hours and is then dropped.
+'use strict';
+const crypto = require('crypto'), fs = require('fs'), path = require('path');
+const K = require('./kin.js');
+
+module.exports = function (deps, askModel) {
+  const sessions = new Map(), hits = new Map();
+  const env = () => deps.env, now = () => deps.now();
+  const fail = (status, say) => Object.assign(new Error(say), { status, say });
+  const tgSecret = () => crypto.createHash('sha256').update('kinloop:' + (env().TELEGRAM_BOT_TOKEN || '')).digest('hex').slice(0, 32);
+
+  function limit(ip, kind, max) { const k = kind + ':' + ip, t = now(), h = (hits.get(k) || []).filter(x => t - x < 3600000); if (h.length >= max) throw fail(429, 'Too many requests. Try again later.'); h.push(t); hits.set(k, h); }
+  function get(id) { const s = sessions.get(String(id || '').slice(0, 24)); if (!s) throw fail(404, 'That check-in has expired. Start a new one.'); return s; }
+  function sweep() { const t = now(); for (const [id, s] of sessions) if (t - s.at > 4 * 3600000) sessions.delete(id); while (sessions.size > 40) sessions.delete(sessions.keys().next().value); }
+  const view = s => ({ state: s.state, parent: s.parent, child: s.child, family: s.family.map(p => ({ name: p.name, minutes: p.minutes })), turns: s.turns, photos: s.photos.map(p => ({ id: p.id, kind: p.kind, read: p.read || null })), checkin: s.checkin || null, tasks: (s.tasks || []).map(t => Object.assign({}, t, { agent: t.agent ? { state: t.agent.state, label: t.agent.label, answer: t.agent.answer || '', url: t.agent.url || '', check: t.agent.check || null } : null })), told: s.told || '', frame: s.frameN || 0, sees: s.sees || '', sent: !!s.sent, error: s.error || '', log: s.log,
+    patterns: s.patterns || [], week: s.checkin ? K.week(s.history, s.checkin, s.readAt || now()) : [], record: s.checkin ? K.record(s.checkin, s.tasks, s.readAt || now(), s.voice) : null, voice: s.voice || null, voiceNotes: s.voiceNotes || [], usualVoice: K.usual(s.history), sample: !!s.sample });
+
+  async function telegram(method, payload, form) {
+    const token = env().TELEGRAM_BOT_TOKEN; if (!token) throw fail(503, 'The family group is not connected yet.');
+    const res = await deps.fetch('https://api.telegram.org/bot' + token + '/' + method, form ? { method: 'POST', body: form, signal: AbortSignal.timeout(20000) } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
+    const j = await res.json().catch(() => ({})); if (!res.ok || j.ok === false) { console.log('Telegram refused', method, res.status, j.description); throw fail(502, 'Telegram refused the message: ' + String(j.description || res.status).slice(0, 160)); } return j.result;
+  }
+  const keyboard = s => ({ inline_keyboard: s.tasks.map(t => [{ text: (t.state === 'confirmed' ? '✅ ' + t.owner + ' has it: ' : 'I\'ve got it: ') + t.what.slice(0, 34), callback_data: s.id + ':' + t.id }]) });
+
+  // Reads the call and anything held up to the camera, then decides who does what.
+  async function process(s) {
+    try {
+      s.state = 'processing'; const text = s.transcript || K.toText(s.turns, s.parent), words = K.parentWords(text);
+      const jobs = [askModel(K.extractPrompt(text, s.parent, s.usuals), 700).then(v => K.cleanCheckin(v, words))];
+      s.photos.filter(p => p.kind === 'show').forEach(p => jobs.push(askModel([{ type: 'text', text: K.readPrompt() }, { type: 'image_url', image_url: { url: p.data } }], 400).then(v => { p.read = K.cleanShown(v); return p.read; }, () => { p.read = K.cleanShown(null); return p.read; })));
+      const [checkin, ...shown] = await Promise.all(jobs);
+      s.readAt = now(); s.voice = K.measure(s.turns); s.voiceNotes = K.compareVoice(s.voice, K.usual(s.history)); const said = K.merge(checkin, shown); s.patterns = K.patterns(s.history, said, s.readAt).map(p => ({ key: p.key, text: p.text, good: !!p.good }));
+      s.checkin = K.withPatterns(said, K.patterns(s.history, said, s.readAt)); s.tasks = K.assign(s.checkin, s.family, s.readAt); s.state = 'ready'; startAgents(s); s.log.push({ at: now(), text: 'Call read: ' + s.tasks.length + ' task' + (s.tasks.length === 1 ? '' : 's') + ' assigned' });
+    } catch (e) { s.state = 'failed'; s.error = e.say || (e.status === 503 ? 'The model is not switched on.' : 'The call could not be read. Try again.'); console.log('Kin process failed', e.message, e.why || ''); }
+  }
+
+
+  // Agents that start the work. One web agent per task that can be looked up, three at most, each told to look and report only.
+  const H_API = 'https://agp.eu.hcompany.ai/api/v2', H_DONE = ['completed', 'idle', 'failed', 'timed_out', 'interrupted'];
+  async function hcall(pathname, body) { const key = env().HAI_API_KEY; if (!key) throw fail(503, 'Agents are not switched on.');
+    const res = await deps.fetch(H_API + pathname, { method: body ? 'POST' : 'GET', headers: Object.assign({ Authorization: 'Bearer ' + key }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(25000) });
+    const j = await res.json().catch(() => ({})); if (!res.ok) { console.log('Agent call refused', pathname.replace(/[a-f0-9-]{20,}/, ':id'), res.status, JSON.stringify(j).slice(0, 300)); throw fail(502, 'The agent service refused the request (' + res.status + ').'); } return j; }
+  function startAgents(s) { if (!env().HAI_API_KEY) return; s.tasks.forEach(t => { const brief = K.agentBrief(t, s.postcode); if (brief) t.agent = { state: 'queued', label: brief.label, text: brief.text }; }); pump(s); }
+  // Three agents at a time; the rest wait their turn.
+  function pump(s) { let n = s.tasks.filter(t => t.agent && t.agent.state === 'working').length;
+    s.tasks.forEach(t => { if (!t.agent || t.agent.state !== 'queued' || n >= 3) return; n++; const brief = t.agent; Object.assign(t.agent, { state: 'working', at: now(), checked: now() });
+      hcall('/sessions', { agent: 'h/web-surfer-flash', messages: brief.text, max_time_s: 360 }).then(j => { t.agent.id = String(j.id || ''); t.agent.url = /^https:\/\/platform\.(eu\.)?hcompany\.ai\//.test(j.agent_view_url || '') ? j.agent_view_url : ''; s.log.push({ at: now(), text: 'Agent started: ' + brief.label.toLowerCase() + ' for ' + t.owner }); if (!t.agent.id) throw new Error('no id'); },
+        e => { throw e; }).catch(e => { t.agent.state = 'failed'; t.agent.answer = e.say || 'The agent could not start.'; pump(s); }); }); }
+  // Called while someone is watching the check-in. Looks at each working agent at most every four seconds.
+  function checkAgents(s) { (s.tasks || []).forEach(t => { const a = t.agent; if (!a || a.state !== 'working' || !a.id || a.busy || now() - a.checked < 4000) return; a.busy = true; a.checked = now();
+    hcall('/sessions/' + encodeURIComponent(a.id) + '/status').then(async st => { const status = String((st && (st.status && st.status.status || st.status)) || '');
+      if (H_DONE.includes(status)) { const full = await hcall('/sessions/' + encodeURIComponent(a.id)), text = K.cleanAnswer(full.latest_answer); a.answer = text || 'The agent finished without an answer.'; a.state = text && (status === 'completed' || status === 'idle') ? 'done' : 'failed'; a.took = Math.round((now() - a.at) / 1000);
+        if (a.state === 'done') { a.raw = K.answerText(full.latest_answer).slice(0, 2000); askModel(K.checkPrompt(t, a.raw, a.label), 350).then(v => { a.check = K.cleanCheck(v); s.log.push({ at: now(), text: (a.check.matches ? 'Checked: matches what she asked' : 'Checked: ' + a.check.issue) }); }, () => {}); }
+        s.log.push({ at: now(), text: (a.state === 'done' ? 'Agent finished in ' + a.took + ' seconds: ' : 'Agent stopped: ') + a.label.toLowerCase() });
+        if (a.state === 'done' && s.sent && env().TELEGRAM_CHAT_ID) telegram('sendMessage', { chat_id: env().TELEGRAM_CHAT_ID, text: '🔎 ' + t.owner + ', for "' + t.what + '":\n' + a.answer }).catch(() => {}); }
+      else if (now() - a.at > 420000) { a.state = 'failed'; a.answer = 'The agent took too long.'; } if (a.state !== 'working') pump(s); })
+      .catch(() => { if (now() - a.at > 420000) { a.state = 'failed'; a.answer = 'The agent could not be reached.'; } }).then(() => { a.busy = false; }); }); }
+
+
+  // Trials: fixed, pre-written agent runs used to find out which real sites an agent can get through without an account.
+  // Only the prompts below can be run, and only a few an hour, so this cannot be used to send an agent anywhere else.
+  const STOP = ' Rules: do not sign in or create an account, do not type any personal details, never pay, order, book or submit a form. Accept only essential cookies. If the site demands a login, an address, or a robot check before you can continue, stop there. Finish by reporting, in plain text: how far you got, what blocked you if anything, each item in the basket with its price, the basket total, and the address of the page you ended on.';
+  const BASKET = site => 'Go to ' + site + '. Search for and add to the basket: one 2-pint (1.13 litre) bottle of semi-skimmed milk, one Hovis wholemeal medium sliced loaf (800g), and one box of Yorkshire Tea 80 tea bags. Then open the basket page.' + STOP;
+  const TRIALS = { ocado: BASKET('https://www.ocado.com'), sainsburys: BASKET('https://www.sainsburys.co.uk/gol-ui/groceries'), tesco: BASKET('https://www.tesco.com/groceries'), morrisons: BASKET('https://groceries.morrisons.com'), waitrose: BASKET('https://www.waitrose.com'), asda: BASKET('https://groceries.asda.com'), iceland: BASKET('https://www.iceland.co.uk'), amazon: BASKET('https://www.amazon.co.uk'), coop: BASKET('https://shop.coop.co.uk'),
+    boiler_bg: 'Go to https://www.britishgas.co.uk and find the one-off boiler repair booking. Go through the booking steps for a gas boiler that is making a banging noise and giving lukewarm water, at postcode E2 8DY, as far as you can.' + STOP.replace('each item in the basket with its price, the basket total', 'the price quoted and the earliest appointment offered'),
+    boiler_ct: 'Go to https://www.checkatrade.com and search for boiler repair near E2 8DY. Open the best-reviewed result and open its "request a quote" or contact form, without filling it in.' + STOP.replace('each item in the basket with its price, the basket total', 'the trader\'s name, review score and phone number, and which fields the form asks for'),
+    journey: 'Go to https://tfl.gov.uk/plan-a-journey and plan a journey from E2 8DY to Moorfields Eye Hospital, City Road, arriving by 10:25 on the coming Thursday.' + STOP.replace('each item in the basket with its price, the basket total', 'the leaving time, each step of the route and the total journey time') };
+  const trials = new Map();
+
+  // When every task has been taken, the parent is told what was sorted. Her phone page shows it and reads it out.
+  function closeLoop(s) { if (s.told || s.telling || !s.tasks.length || !s.tasks.every(t => t.state === 'confirmed')) return; s.telling = true;
+    const plain = K.report(s.parent, s.tasks), tell = msg => { if (s.told) return; s.told = msg; s.toldAt = now(); s.log.push({ at: now(), text: s.parent + ' told what has been sorted' }); };
+    setTimeout(() => tell(plain), 15000); askModel(K.reportPrompt(s.parent, s.tasks), 200).then(v => tell(K.cleanReport(v, plain)), () => tell(plain)); }
+
+  const routes = {
+    config: async () => ({ agentId: /^[A-Za-z0-9_]{8,64}$/.test(env().ELEVENLABS_AGENT_ID || '') ? env().ELEVENLABS_AGENT_ID : '', telegram: !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID), bot: !!env().TELEGRAM_BOT_TOKEN, model: !!env().FEATHERLESS_API_KEY, agents: !!env().HAI_API_KEY }),
+    session: async (b, ip) => { limit(ip, 'session', 80); sweep(); const id = crypto.randomBytes(9).toString('hex'), family = K.cleanFamily(b.family); if (!family.length) throw fail(400, 'Add at least one family member.');
+      sessions.set(id, { id, at: now(), state: 'waiting', parent: String(b.parent || 'Mum').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'Mum', child: String(b.child || '').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'your family', family, history: K.cleanHistory(b.history, now()), sample: b.sample === true, postcode: K.cleanPostcode(b.postcode), usuals: K.cleanUsuals(b.usuals), played: b.played === true, turns: [], photos: [], log: [] }); return { id }; },
+    hello: async b => { const s = get(b.s); return { parent: s.parent, child: s.child, state: s.state, last: K.recall(s.history), usuals: s.usuals || 'Not known yet.' }; },
+    turn: async b => { const s = get(b.s); if (s.state !== 'waiting' && s.state !== 'live') return { ok: true }; s.state = 'live'; const m = String(b.message || '').trim().slice(0, 600); if (m && s.turns.length < 80) s.turns.push({ role: b.role === 'agent' ? 'agent' : 'user', message: m, at: now() }); return { ok: true }; },
+    photo: async b => { const s = get(b.s), d = String(b.image || ''); if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 700000) throw fail(400, 'That photo could not be used.'); if (s.photos.length >= 5) throw fail(400, 'That is enough photos for one call.');
+      s.photos.push({ id: 'p' + (s.photos.length + 1), kind: b.kind === 'wave' ? 'wave' : 'show', data: d }); if (s.state === 'waiting') s.state = 'live'; return { ok: true, id: 'p' + s.photos.length }; },
+    finish: async (b, ip) => { limit(ip, 'finish', 60); const s = get(b.s); if (s.state === 'processing') return { ok: true }; if (typeof b.transcript === 'string' && b.transcript.trim()) s.transcript = b.transcript.slice(0, 6000); if (!s.transcript && !s.turns.some(t => t.role === 'user')) throw fail(400, 'Nothing was said on the call yet.'); process(s); return { ok: true }; },
+    trial: async (b, ip) => { limit(ip, 'trial', 24); const text = TRIALS[b.id]; if (!text) throw fail(404, 'No such trial.'); const j = await hcall('/sessions', { agent: 'h/web-surfer-flash', messages: text, max_time_s: 420 }); trials.set(String(j.id), { id: b.id, at: now() }); return { run: j.id, url: j.agent_view_url || '' }; },
+    trialstate: async b => { const t = trials.get(String(b.run)); if (!t) throw fail(404, 'No such run.'); const st = await hcall('/sessions/' + encodeURIComponent(b.run) + '/status'), status = String((st && (st.status && st.status.status || st.status)) || ''); if (!H_DONE.includes(status)) return { status, secs: Math.round((now() - t.at) / 1000) }; const full = await hcall('/sessions/' + encodeURIComponent(b.run)); return { status, done: true, secs: Math.round((now() - t.at) / 1000), answer: String(full.latest_answer || '').slice(0, 2500), steps: full.status && full.status.steps }; },
+    latest: async () => { let best = null; for (const s of sessions.values()) if (s.state !== 'waiting' && (!best || s.at > best.at)) best = s; return best ? { s: best.id } : {}; },
+    next: async () => { let best = null, told = null; for (const s of sessions.values()) { if (s.state === 'waiting' && !s.played && now() - s.at < 15 * 60000 && (!best || s.at > best.at)) best = s; if (s.told && now() - s.toldAt < 30 * 60000 && (!told || s.toldAt > told.toldAt)) told = s; } return best ? { s: best.id } : told ? { said: told.told, key: told.id } : {}; },
+    look: async b => { const s = get(b.s); if (!s.frame || s.state !== 'live' || s.looking || now() - (s.lookAt || 0) < 7000) return { sees: s.sees || '' }; s.looking = true; s.lookAt = now();
+      try { const v = K.cleanSees(await askModel([{ type: 'text', text: K.lookPrompt() }, { type: 'image_url', image_url: { url: s.frame } }], 60)); if (v) s.sees = v; } catch (e) {} s.looking = false; return { sees: s.sees || '' }; },
+    frame: async b => { const s = get(b.s), d = String(b.image || ''); if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 120000) throw fail(400, 'That picture could not be used.'); if (s.state === 'waiting' || s.state === 'live') { s.frame = d; s.frameN = (s.frameN || 0) + 1; } return { ok: true }; },
+    state: async b => { const s = get(b.s); checkAgents(s); return view(s); },
+    confirm: async b => { const s = get(b.s), t = (s.tasks || []).find(x => x.id === b.task); if (!t) throw fail(404, 'That task was not found.'); t.state = 'confirmed'; t.by = String(b.name || t.owner).slice(0, 24); t.at = now(); s.log.push({ at: now(), text: t.by + ' confirmed: ' + t.what }); closeLoop(s); return view(s); },
+    send: async (b, ip) => { limit(ip, 'send', 20); const s = get(b.s), chat = env().TELEGRAM_CHAT_ID; if (!s.tasks || s.state !== 'ready') throw fail(400, 'The call has not been read yet.'); if (!chat) throw fail(503, 'The family group is not connected yet.');
+      const wave = s.photos.find(p => p.kind === 'wave');
+      if (wave) { const f = new FormData(); f.append('chat_id', chat); f.append('caption', s.parent + ' this morning 👋'); f.append('photo', new Blob([Buffer.from(wave.data.split(',')[1], 'base64')], { type: 'image/jpeg' }), 'hello.jpg'); await telegram('sendPhoto', null, f).catch(e => console.log('wave photo not sent', e.message)); }
+      const m = await telegram('sendMessage', { chat_id: chat, text: K.digest(s.parent, s.checkin, s.tasks, now()), reply_markup: keyboard(s) }); s.sent = true; s.msg = m && m.message_id; s.log.push({ at: now(), text: 'Note sent to the family group' }); return view(s); },
+    chase: async (b, ip) => { limit(ip, 'send', 20); const s = get(b.s), t = (s.tasks || []).find(x => x.id === b.task); if (!t) throw fail(404, 'That task was not found.'); if (t.state === 'confirmed') return view(s);
+      const text = K.chase(s.parent, t); t.owner = t.next; t.state = 'chased'; if (env().TELEGRAM_CHAT_ID && env().TELEGRAM_BOT_TOKEN) { await telegram('sendMessage', { chat_id: env().TELEGRAM_CHAT_ID, text }); if (s.msg) telegram('editMessageReplyMarkup', { chat_id: env().TELEGRAM_CHAT_ID, message_id: s.msg, reply_markup: keyboard(s) }).catch(() => {}); }
+      s.log.push({ at: now(), text: 'Passed to ' + t.owner + ': ' + t.what }); return view(s); } };
+
+  // Telegram calls this when someone types in the group or taps a task button.
+  async function webhook(req, body) {
+    if (req.headers['x-telegram-bot-api-secret-token'] !== tgSecret()) throw fail(403, 'Not allowed.');
+    const msg = body.message, cb = body.callback_query;
+    if (msg && msg.chat && /^\/start/.test(msg.text || '')) await telegram('sendMessage', { chat_id: msg.chat.id, text: 'Kinloop is in this group.\n\nGroup ID: ' + msg.chat.id + '\n\nAdd it in Render as TELEGRAM_CHAT_ID, then save and deploy.' }).catch(() => {});
+    if (cb && cb.data) { const [sid, tid] = String(cb.data).split(':'), s = sessions.get(sid), t = s && (s.tasks || []).find(x => x.id === tid), who = String((cb.from && cb.from.first_name) || 'Someone').slice(0, 24);
+      if (t && t.state !== 'confirmed') { t.state = 'confirmed'; t.by = who; t.at = now(); s.log.push({ at: now(), text: who + ' confirmed: ' + t.what }); closeLoop(s);
+        telegram('editMessageReplyMarkup', { chat_id: cb.message.chat.id, message_id: cb.message.message_id, reply_markup: keyboard(s) }).catch(() => {});
+        telegram('sendMessage', { chat_id: cb.message.chat.id, text: '✅ ' + who + ' has it: ' + t.what }).catch(() => {}); }
+      telegram('answerCallbackQuery', { callback_query_id: cb.id, text: t ? 'Yours. Thank you.' : 'That check-in has expired.' }).catch(() => {}); }
+    return { ok: true };
+  }
+  // Tells Telegram where to send group activity. Runs once at start-up when the bot token and public address are known.
+  async function connectTelegram() { const base = env().RENDER_EXTERNAL_URL; if (!env().TELEGRAM_BOT_TOKEN || !base) return false;
+    try { await telegram('setWebhook', { url: base.replace(/\/$/, '') + '/api/kin/telegram', secret_token: tgSecret(), allowed_updates: ['message', 'callback_query'] }); console.log('Telegram connected'); return true; } catch (e) { console.log('Telegram not connected', e.message); return false; } }
+
+  const page = (res, file, type) => { res.writeHead(200, { 'Content-Type': type || 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(fs.readFileSync(path.join(__dirname, file))); };
+  // Returns true when the request was one of Kinloop's.
+  async function handle(req, res, url, readBody, send) {
+    if (req.method === 'GET') {
+      if (url === '/kin') return page(res, 'kin.html'), true;
+      if (url === '/kin/call' || url === '/kin/mum') return page(res, 'kin-call.html'), true;
+      if (url === '/kin/family') return page(res, 'kin-family.html'), true;
+      if (url === '/kin/sample.jpg') return page(res, 'kin-sample.jpg', 'image/jpeg'), true;
+      if (url === '/api/kin/frame') { const s = sessions.get(new URLSearchParams(req.url.split('?')[1] || '').get('s') || ''); if (!s || !s.frame) return send(res, 404, { error: 'Not found' }), true; res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); res.end(Buffer.from(s.frame.split(',')[1], 'base64')); return true; }
+      if (url === '/kin.js') return page(res, 'kin.js', 'text/javascript; charset=utf-8'), true;
+      const q = new URLSearchParams(req.url.split('?')[1] || '');
+      if (url === '/api/kin/photo') { const s = sessions.get(q.get('s') || ''), p = s && s.photos.find(x => x.id === q.get('p')); if (!p) return send(res, 404, { error: 'Not found' }), true; res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=600' }); res.end(Buffer.from(p.data.split(',')[1], 'base64')); return true; }
+      if (url === '/api/kin/ics') { const s = sessions.get(q.get('s') || ''), t = s && (s.tasks || []).find(x => x.id === q.get('t')); if (!t) return send(res, 404, { error: 'Not found' }), true; res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="kinloop-task.ics"' }); res.end(K.ics(t, s.parent)); return true; }
+      return false;
+    }
+    if (req.method !== 'POST' || !url.startsWith('/api/kin/')) return false;
+    const name = url.slice('/api/kin/'.length), ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    try { const body = await readBody(req, 900 * 1024);
+      if (name === 'telegram') return send(res, 200, await webhook(req, body)), true;
+      if (!routes[name]) return send(res, 404, { error: 'Not found' }), true;
+      send(res, 200, await routes[name](body, ip)); }
+    catch (e) { send(res, e.status || 500, { error: e.say || (e.status === 413 ? 'That photo is too large.' : 'Something went wrong.') }); }
+    return true;
+  }
+  return { handle, connectTelegram, sessions };
+};
