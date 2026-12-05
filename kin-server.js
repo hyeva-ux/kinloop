@@ -52,7 +52,7 @@ module.exports = function (deps, askModel) {
   async function hcall(pathname, body) { const key = env().HAI_API_KEY; if (!key) throw fail(503, 'Agents are not switched on.');
     const res = await deps.fetch(H_API + pathname, { method: body ? 'POST' : 'GET', headers: Object.assign({ Authorization: 'Bearer ' + key }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(25000) });
     const j = await res.json().catch(() => ({})); if (!res.ok) { console.log('Agent call refused', pathname.replace(/[a-f0-9-]{20,}/, ':id'), res.status, JSON.stringify(j).slice(0, 300)); throw fail(502, 'The agent service refused the request (' + res.status + ').'); } return j; }
-  function startAgents(s) { if (!env().HAI_API_KEY) return; s.tasks.forEach(t => { const brief = K.agentBrief(t, s.postcode, { signedIn: s.signedIn }); if (brief) t.agent = { state: 'queued', label: brief.label, text: brief.text, signedIn: !!brief.signedIn }; }); pump(s); }
+  function startAgents(s) { if (!env().HAI_API_KEY && !s.signedIn) return; s.tasks.forEach(t => { const brief = K.agentBrief(t, s.postcode, { signedIn: s.signedIn }); if (brief) t.agent = { state: 'queued', label: brief.label, text: brief.text, signedIn: !!brief.signedIn, local: !!brief.signedIn }; }); pump(s); }
   // The same web agent, given a browser that keeps the family's own sign-ins (they signed in themselves, once). Used only for her usual shop.
   // The family's vault in H Company, found by its name ("Ocado" in it) unless HAI_VAULT_ID is set. Only its id is read; the logins in it never come here.
   let vaultId = null; const findVault = async () => { const set = env().HAI_VAULT_ID || ''; if (/^[0-9a-f-]{36}$/i.test(set)) return set; if (vaultId !== null) return vaultId;
@@ -65,20 +65,28 @@ module.exports = function (deps, askModel) {
       Object.assign(t.agent, { label: b.label, text: b.text, signedIn: false }); return hcall('/sessions', { agent: 'h/web-surfer-flash', messages: b.text, max_time_s: 360 }); });
   // Three agents at a time; the rest wait their turn.
   function pump(s) { let n = s.tasks.filter(t => t.agent && t.agent.state === 'working').length;
-    s.tasks.forEach(t => { if (!t.agent || t.agent.state !== 'queued' || n >= 3) return; n++; const brief = t.agent; Object.assign(t.agent, { state: 'working', at: now(), checked: now() });
+    s.tasks.forEach(t => { if (!t.agent || t.agent.local || t.agent.state !== 'queued' || n >= 3) return; n++; const brief = t.agent; Object.assign(t.agent, { state: 'working', at: now(), checked: now() });
       startSession(s, t, brief).then(j => { t.agent.id = String(j.id || ''); t.agent.url = /^https:\/\/platform\.(eu\.)?hcompany\.ai\//.test(j.agent_view_url || '') ? j.agent_view_url : ''; s.log.push({ at: now(), text: 'Agent started: ' + brief.label.toLowerCase() + ' for ' + t.owner }); if (!t.agent.id) throw new Error('no id'); },
         e => { throw e; }).catch(e => { t.agent.state = 'failed'; t.agent.answer = e.say || 'The agent could not start.'; pump(s); }); }); }
   // Called while someone is watching the check-in. Looks at each working agent at most every four seconds.
-  function checkAgents(s) { (s.tasks || []).forEach(t => { const a = t.agent; if (!a || a.state !== 'working' || !a.id || a.busy || now() - a.checked < 4000) return; a.busy = true; a.checked = now();
+  // An agent has finished, in H Company's cloud or in the family's own Chrome: check what it found against what she asked, then tell the family.
+  function finished(s, t, a, text, ok) { a.answer = text || 'The agent finished without an answer.'; a.state = text && ok ? 'done' : 'failed'; a.took = Math.round((now() - a.at) / 1000);
+    if (a.state === 'done') { askModel(K.checkPrompt(t, a.raw, a.label), 350).then(v => { a.check = K.cleanCheck(v);
+      if (t.state !== 'confirmed' && K.preApproved(t, a.check, a.raw, s.shopLimit)) { t.state = 'confirmed'; t.by = t.owner; t.auto = true; t.at = now(); s.log.push({ at: now(), text: 'Usual shop £' + K.priceOf(a.check, a.raw).toFixed(2) + ' pre-approved; ' + t.owner + ' checks out' }); refreshNote(s); closeLoop(s); }
+      if (t.state !== 'confirmed' || t.auto) agentNote(s, t); s.log.push({ at: now(), text: (a.check.matches ? 'Checked: matches what she asked' : 'Checked: ' + a.check.issue) }); }, () => {}); }
+    s.log.push({ at: now(), text: (a.state === 'done' ? 'Agent finished in ' + a.took + ' seconds: ' : 'Agent stopped: ') + a.label.toLowerCase() });
+    if (a.state === 'done' && s.sent && env().TELEGRAM_CHAT_ID) telegram('sendMessage', { chat_id: env().TELEGRAM_CHAT_ID, text: '🔎 ' + t.owner + ', for "' + t.what + '":\n' + a.answer }).catch(() => {});
+    pump(s); }
+  // Called while someone is watching the check-in. Looks at each working agent at most every four seconds.
+  function checkAgents(s) { (s.tasks || []).forEach(t => { const a = t.agent; if (a && a.local && a.state === 'working' && now() - a.at > 600000) { a.state = 'failed'; a.answer = 'The shopping helper on the laptop did not finish.'; }
+    if (!a || a.local || a.state !== 'working' || !a.id || a.busy || now() - a.checked < 4000) return; a.busy = true; a.checked = now();
     hcall('/sessions/' + encodeURIComponent(a.id) + '/status').then(async st => { const status = String((st && (st.status && st.status.status || st.status)) || '');
-      if (H_DONE.includes(status)) { const full = await hcall('/sessions/' + encodeURIComponent(a.id)), text = K.cleanAnswer(full.latest_answer); a.answer = text || 'The agent finished without an answer.'; a.state = text && (status === 'completed' || status === 'idle') ? 'done' : 'failed'; a.took = Math.round((now() - a.at) / 1000);
-        if (a.state === 'done') { a.raw = K.answerText(full.latest_answer).slice(0, 2000); askModel(K.checkPrompt(t, a.raw, a.label), 350).then(v => { a.check = K.cleanCheck(v);
-          if (t.state !== 'confirmed' && K.preApproved(t, a.check, a.raw, s.shopLimit)) { t.state = 'confirmed'; t.by = t.owner; t.auto = true; t.at = now(); s.log.push({ at: now(), text: 'Usual shop £' + K.priceOf(a.check, a.raw).toFixed(2) + ' pre-approved; ' + t.owner + ' checks out' }); refreshNote(s); closeLoop(s); }
-          if (t.state !== 'confirmed' || t.auto) agentNote(s, t); s.log.push({ at: now(), text: (a.check.matches ? 'Checked: matches what she asked' : 'Checked: ' + a.check.issue) }); }, () => {}); }
-        s.log.push({ at: now(), text: (a.state === 'done' ? 'Agent finished in ' + a.took + ' seconds: ' : 'Agent stopped: ') + a.label.toLowerCase() });
-        if (a.state === 'done' && s.sent && env().TELEGRAM_CHAT_ID) telegram('sendMessage', { chat_id: env().TELEGRAM_CHAT_ID, text: '🔎 ' + t.owner + ', for "' + t.what + '":\n' + a.answer }).catch(() => {}); }
-      else if (now() - a.at > 420000) { a.state = 'failed'; a.answer = 'The agent took too long.'; } if (a.state !== 'working') pump(s); })
+      if (H_DONE.includes(status)) { const full = await hcall('/sessions/' + encodeURIComponent(a.id)), text = K.cleanAnswer(full.latest_answer); a.raw = K.answerText(full.latest_answer).slice(0, 2000); finished(s, t, a, text, status === 'completed' || status === 'idle'); }
+      else if (now() - a.at > 420000) { a.state = 'failed'; a.answer = 'The agent took too long.'; pump(s); } })
       .catch(() => { if (now() - a.at > 420000) { a.state = 'failed'; a.answer = 'The agent could not be reached.'; } }).then(() => { a.busy = false; }); }); }
+  // The shopping helper on the family's laptop: its own key, made from the admin password, that can only fetch and return shopping jobs.
+  const helperKey = () => { const k = String(env().KINLOOP_ADMIN || ''); return k.length >= 16 ? crypto.createHmac('sha256', k).update('kinloop-helper').digest('hex').slice(0, 40) : ''; };
+  const helperOk = b => { const want = helperKey(), got = String(b && b.key || ''); return !!want && got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want)); };
 
 
   // Trials: fixed, pre-written agent runs used to find out which real sites an agent can get through without an account.
@@ -117,6 +125,12 @@ module.exports = function (deps, askModel) {
     // Setup: opens a browser for the family to sign in to Ocado themselves, once. The sign-in is kept in that browser's profile; Kinloop never sees the password.
     connect: async (b, ip) => { limit(ip, 'connect', 4); const vid = await findVault(); const j = await hcall('/sessions', { agent: SHOPPER('https://www.ocado.com', vid), messages: vid ? 'Open https://www.ocado.com and go to its sign-in page. Sign in using the saved Ocado login from the vault; never type a password or email yourself. If the page asks for a code or a robot check, stop and reply: Needs a person. When you can see you are signed in, reply only: Signed in.' : 'Open https://www.ocado.com and go to its sign-in page, then stop and wait. A person will sign in themselves. Do not click, type or fill in anything. Reply only: Ready for sign-in.', max_time_s: 900, idle_timeout_s: 900 });
       return { url: /^https:\/\/platform\.(eu\.)?hcompany\.ai\//.test(j.agent_view_url || '') ? j.agent_view_url : '', id: String(j.id || '') }; },
+    // The helper asks for the next shopping job, and later hands back what it found.
+    localjob: async (b, ip) => { limit(ip, 'localjob', 900); if (!helperOk(b)) throw fail(403, 'Wrong helper key.');
+      for (const s of sessions.values()) for (const t of s.tasks || []) if (t.agent && t.agent.local && t.agent.state === 'queued') { Object.assign(t.agent, { state: 'working', at: now() }); s.log.push({ at: now(), text: 'Shopping helper started: ' + t.agent.label.toLowerCase() + ' for ' + t.owner }); return { s: s.id, t: t.id, text: t.agent.text }; }
+      return {}; },
+    localdone: async (b, ip) => { limit(ip, 'localdone', 120); if (!helperOk(b)) throw fail(403, 'Wrong helper key.'); const s = get(b.s), t = (s.tasks || []).find(x => x.id === b.t); if (!t || !t.agent || !t.agent.local || t.agent.state !== 'working') return { ok: false };
+      const raw = String(b.answer || '').slice(0, 4000); t.agent.raw = raw.slice(0, 2000); finished(s, t, t.agent, K.cleanAnswer(raw), b.ok === true); return { ok: true }; },
     trial: async (b, ip) => { limit(ip, 'trial', 24); const text = TRIALS[b.id]; if (!text) throw fail(404, 'No such trial.'); const j = await hcall('/sessions', { agent: 'h/web-surfer-flash', messages: text, max_time_s: 420 }); trials.set(String(j.id), { id: b.id, at: now() }); return { run: j.id, url: j.agent_view_url || '' }; },
     trialstate: async b => { const t = trials.get(String(b.run)); if (!t) throw fail(404, 'No such run.'); const st = await hcall('/sessions/' + encodeURIComponent(b.run) + '/status'), status = String((st && (st.status && st.status.status || st.status)) || ''); if (!H_DONE.includes(status)) return { status, secs: Math.round((now() - t.at) / 1000) }; const full = await hcall('/sessions/' + encodeURIComponent(b.run)); return { status, done: true, secs: Math.round((now() - t.at) / 1000), answer: String(full.latest_answer || '').slice(0, 2500), steps: full.status && full.status.steps }; },
     latest: async () => { let best = null; for (const s of sessions.values()) if (s.state !== 'waiting' && (!best || s.at > best.at)) best = s; return best ? { s: best.id } : {}; },

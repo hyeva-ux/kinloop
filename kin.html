@@ -107,7 +107,7 @@ pre{font:400 13px/1.5 var(--f);white-space:pre-wrap;background:#141417;border-ra
   <label>About her, and her usuals<input id="fUsual" autocomplete="off"></label>
   <label>Daily call time<input id="fTime" type="time" value="10:00"></label>
   <label>Her usual shopping is pre-approved up to (£)<input id="fShop" type="number" min="0" max="200" value="25"></label>
-  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><button id="connectOcado" class="pill line">Connect her Ocado: sign in once</button><label style="flex-direction:row;align-items:center;gap:8px"><input id="fSigned" type="checkbox" style="width:auto">Her Ocado is connected</label><span class="lab" id="connectNote"></span></div>
+  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><label style="flex-direction:row;align-items:center;gap:8px"><input id="fSigned" type="checkbox" style="width:auto">Fill her Ocado trolley in my own signed-in Chrome (the shopping helper is running on this laptop)</label></div>
   <div class="fam" style="grid-template-columns:1fr 1fr"><label>Ring her back with an update within (minutes)<input id="fUpdate" type="number" min="1" max="240" value="30"></label><label>If she doesn't answer, try again after (minutes)<input id="fRetry" type="number" min="1" max="60" value="10"></label></div>
   <div class="fam"><span class="lab">Family</span><span class="lab">Minutes away</span><span class="lab">Jobs this week</span></div>
   <div id="famRows" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -160,9 +160,8 @@ async function start(sample){$('idleErr').textContent='';family=fam.map(p=>({nam
   catch(e){$('idleErr').textContent=e.message}}
 $('go').onclick=()=>start(0);
 // The daily routine. While this screen is open it rings her at the set time, unless a call has already happened today.
-// Ocado, once: a browser opens for the family to sign in themselves. Kinloop never sees the password; the agents reuse that signed-in browser to fill her trolley.
+// Ocado in the family's own Chrome: they signed in there themselves. A helper on their laptop runs the shop agent in that browser; Kinloop never sees a password or a code.
 try{$('fSigned').checked=localStorage.getItem('kinloop.ocado')==='1'}catch(e){}$('fSigned').onchange=()=>{try{localStorage.setItem('kinloop.ocado',$('fSigned').checked?'1':'0')}catch(e){}};
-$('connectOcado').onclick=async()=>{const w=window.open('','_blank');$('connectNote').textContent='Opening a browser for you…';try{const r=await post('connect');if(!r.url)throw new Error('No link came back.');if(w)w.location=r.url;else location.href=r.url;$('connectNote').textContent='Sign in to Ocado in that window, then tick the box.'}catch(e){if(w)w.close();$('connectNote').textContent=e.message}};
 const callTime=()=>$('fTime').value||'10:00';$('fTime').value=saved.time||'10:00';$('fTime').onchange=()=>{try{const x=JSON.parse(localStorage.getItem('kinloop.setup'))||{};x.time=callTime();localStorage.setItem('kinloop.setup',JSON.stringify(x))}catch(e){}schedLine()};
 function schedLine(){const p=$('fParent').value.trim()||'Margaret',[h,m]=callTime().split(':').map(Number),n=new Date(),t=new Date();t.setHours(h,m,0,0);const done=localStorage.getItem('kinloop.called')===Kin.dayKey(Date.now());if(done||t<n)t.setDate(t.getDate()+1);const mins=Math.round((t-n)/60000);$('sched').textContent='Kinloop calls '+p+' every day at '+callTime()+'. Next call '+(mins<60?'in '+mins+' min':(t.getDate()===n.getDate()?'today':'tomorrow')+' at '+callTime())+'.';$('go').textContent='Call '+p+' now'}
 schedLine();setInterval(()=>{schedLine();const [h,m]=callTime().split(':').map(Number),n=new Date();if(!sid&&!$('idle').hidden&&n.getHours()===h&&n.getMinutes()===m&&localStorage.getItem('kinloop.called')!==Kin.dayKey(Date.now()))start(0)},20000);$('s0').onclick=()=>start(2);$('s1').onclick=()=>start(1);

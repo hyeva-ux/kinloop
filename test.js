@@ -89,6 +89,15 @@ server.listen(0, async () => { const base = 'http://localhost:' + server.address
       const nx2 = await kp('next', {}); deps.now = realNow;
       check('the update comes when time is up, says what is still open, and a second one follows once it is sorted', !early.told && late.partial && /Not sorted yet/.test(late.told) && nx.partial && /:1$/.test(nx.key) && !fin.partial && /in hand/.test(fin.told) && /:2$/.test(nx2.key));
       deps.env = { FEATHERLESS_API_KEY: 'test' }; }
+    { const crypto = require('crypto'), admin = 'x'.repeat(24), key = crypto.createHmac('sha256', admin).update('kinloop-helper').digest('hex').slice(0, 40); deps.env = { FEATHERLESS_API_KEY: 'test', KINLOOP_ADMIN: admin };
+      deps.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ ate: 'yes', needs: [{ what: 'Buy milk and bread', kind: 'shopping' }], summary: 's', matches: true, total: '£2.80' }) } }] }) });
+      const kp = (n, b) => fetch(base + '/api/kin/' + n, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
+      const a = await kp('session', { parent: 'Margaret', child: 'Emma', family: [{ name: 'James', minutes: 15, load: 0 }], signedIn: true, postcode: 'E2 8DY', quiet: true }); await kp('finish', { s: a.id, transcript: 'Margaret: I need milk and bread' });
+      for (let i = 0; i < 20; i++) { if ((await kp('state', { s: a.id })).state === 'ready') break; await new Promise(r => setTimeout(r, 30)); }
+      const wrong = await fetch(base + '/api/kin/localjob', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'nope' }) }), job = await kp('localjob', { key }), again = await kp('localjob', { key });
+      await kp('localdone', { key, s: job.s, t: job.t, ok: true, answer: 'Milk £1.30, bread £1.50 in the trolley. Total £2.80.' }); await new Promise(r => setTimeout(r, 60)); const st = await kp('state', { s: a.id }), t = st.tasks.find(x => x.id === job.t);
+      check('the laptop helper gets the shop job once, needs its key, and its answer is checked like any agent', wrong.status === 403 && job.s === a.id && /trolley/.test(job.text) && !again.s && t.agent && t.agent.state === 'done');
+      deps.env = { FEATHERLESS_API_KEY: 'test' }; }
   } catch (e) { out.push('FAIL server: ' + e.message); }
   server.close(); out.forEach(l => console.log(l)); const failed = out.filter(l => l.startsWith('FAIL')).length;
   console.log(n + ' tests passed, ' + (out.length - failed) + ' of ' + out.length + ' server checks passed'); if (failed) process.exit(1); });
