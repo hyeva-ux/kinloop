@@ -203,7 +203,7 @@ let notesSig='';function notes(v){const box=$('notes'),on=(v.state==='live'||v.s
   const old=notesSig?JSON.parse(notesSig):[];notesSig=sig;const nl=$('nlist');nl.textContent='';list.forEach((n,i)=>{const d=el('div','n'+(n.todo?' todo':''),n.text);if(old[i]&&old[i].text===n.text)d.style.animation='none';nl.append(d)})}
 // ---------- the loop ----------
 async function tick(){if(!sid)return;let v;try{v=await post('state',{s:sid})}catch(e){clearInterval(poll);stage(false);$('idleErr').textContent=e.message;return}
-  if(v.state==='waiting')return;
+  if(v.state==='waiting'){const n=v.missed||0,h=$('qrHead');if(h)h.textContent=n>=3?'No answer to 3 calls. The family has been told on Telegram.':n?'Call '+n+' of 3 missed. Ringing again (call '+(n+1)+' of 3).':'Ringing '+v.parent+'\u2019s phone: call 1 of 3';return}
   if($('live').hidden){stage(true);people([])}
   if(!t0)t0=Date.now();
   if(v.sees&&v.state==='live'){$('vtag').hidden=false;$('vtag').textContent='Sees: '+v.sees}else if(v.state!=='live'&&!isSampleCall)$('vtag').hidden=true;
