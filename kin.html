@@ -37,6 +37,15 @@ h1{font:500 clamp(40px,5.4vw,84px)/1.02 var(--f);letter-spacing:-.035em;margin:2
 .voice{margin-top:10px;font:400 15px var(--f);color:var(--faint)}.voice b{font-weight:500;color:var(--soft)}.voice b.flag{color:var(--acc)}
 .task .chk{grid-column:1;font:500 15px/1.4 var(--f);color:var(--ink);margin-top:4px}.task .chk i{font-style:normal;color:#30D158;margin-right:6px}.task .iss{grid-column:1;font:400 14px var(--f);color:#FFB454}
 .shots{position:absolute;right:22px;top:66px;z-index:2;display:flex;flex-direction:column;gap:10px}.shots img{position:static;width:96px;height:96px;border-radius:16px;object-fit:cover;box-shadow:0 0 0 2px #fff}
+.duo{position:absolute;left:0;right:0;top:24%;z-index:2;display:flex;justify-content:center;gap:clamp(40px,9vw,140px)}
+.duo>div{display:flex;flex-direction:column;align-items:center;gap:14px;opacity:.42;transition:opacity .35s,transform .35s}
+.duo>div.on{opacity:1;transform:scale(1.05)}
+.duo .dav{position:relative;width:clamp(110px,12vw,168px);height:clamp(110px,12vw,168px);flex:none;border-radius:50%;display:grid;place-items:center;font-family:var(--f);font-weight:400;font-size:64px;line-height:1;color:#2A2533;background:#EDE7F6}
+.duo .kl .dav{background:var(--acc);color:#1B1625}.duo .dav svg{width:46%;height:46%}
+.duo .on .dav::after{content:"";position:absolute;inset:-10px;border-radius:50%;border:2px solid currentColor;opacity:0;animation:talk 1.4s ease-out infinite}
+.duo .mg.on .dav::after{color:#EDE7F6}.duo .kl.on .dav::after{color:var(--acc)}
+@keyframes talk{0%{transform:scale(.92);opacity:.7}100%{transform:scale(1.22);opacity:0}}
+.duo b{font:500 19px var(--f)}.duo small{font:400 14px var(--f);color:var(--soft);margin-top:-8px}
 .cap{position:absolute;left:34px;right:34px;bottom:34px;z-index:2}.cap small{display:block;font:400 15px var(--f);color:#fffa;margin-bottom:8px}
 .cap p{height:2.24em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;margin:0;font:500 clamp(26px,3vw,46px)/1.12 var(--f);letter-spacing:-.025em;text-wrap:pretty}.cap p.k{font-weight:300;color:#ffffffc4}
 /* the words */
@@ -89,6 +98,7 @@ pre{font:400 13px/1.5 var(--f);white-space:pre-wrap;background:#141417;border-ra
 <section id="live" hidden>
   <div class="vid"><div class="who" id="who"></div><img id="feed" alt="" hidden>
     <div class="vtop"><i class="dot" id="orb"></i><b id="vname"></b><span id="vtime"></span><em id="vtag" hidden></em></div>
+    <div class="duo" id="duo" hidden><div class="mg" id="duoM"><div class="dav" id="duoMi">M</div><b id="duoMn">Margaret</b><small>Listening</small></div><div class="kl" id="duoK"><div class="dav"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"><path d="M24 24c-4-6-8-9-12-9a9 9 0 0 0 0 18c4 0 8-3 12-9s8-9 12-9a9 9 0 0 1 0 18c-4 0-8-3-12-9z"/></svg></div><b>Kinloop</b><small>Listening</small></div></div>
     <div class="shots" id="shots"></div>
     <div class="famqr" id="famqr" hidden><canvas id="fqr" width="168" height="168"></canvas><span>Be Emma or James:<br>scan with your phone</span></div>
     <div class="cap" id="caps" aria-live="polite"></div></div>
@@ -153,6 +163,10 @@ let isSample=false;
 // ---------- start ----------
 let resumed=false,t0=0,parentName='Margaret',frameSeen=0,isSampleCall=false;
 function drawQr(text,id){try{const q=qrcode(0,'M');q.addData(text);q.make();const n=q.getModuleCount(),c=$(id||'qr'),x=c.getContext('2d'),s=Math.floor(c.width/n),o=Math.floor((c.width-s*n)/2);x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))x.fillRect(o+k*s,o+r*s,s,s)}catch(e){}}
+// During a real call the laptop shows who is talking, not her camera: the last one to speak is lit up.
+function duo(v){const on=!isSampleCall&&!v.sample;$('duo').hidden=!on;if(!on)return;picture('','');$('who').hidden=true;
+  const last=v.turns[v.turns.length-1],live=v.state==='live',who=live&&last?last.role:'';$('duoMn').textContent=v.parent;$('duoMi').textContent=(v.parent||'M')[0];
+  [['duoM','user'],['duoK','agent']].forEach(([id,role])=>{const d=$(id),talk=who===role;d.classList.toggle('on',talk);d.querySelector('small').textContent=!live?(v.state==='waiting'?'':'Call ended'):talk?'Speaking':'Listening'})}
 function stage(on){$('idle').hidden=on;$('live').hidden=!on}
 function picture(src,tag){const f=$('feed');if(src){f.src=src;f.hidden=false}else f.hidden=true;$('vtag').hidden=!tag;$('vtag').textContent=tag||''}
 setInterval(()=>{if(!t0)return;const n=Math.floor(((endedAt||Date.now())-t0)/1000);$('vtime').textContent=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')},500);
@@ -207,7 +221,7 @@ async function tick(){if(!sid)return;let v;try{v=await post('state',{s:sid})}cat
   if($('live').hidden){stage(true);people([])}
   if(!t0)t0=Date.now();
   if(v.sees&&v.state==='live'){$('vtag').hidden=false;$('vtag').textContent='Sees: '+v.sees}else if(v.state!=='live'&&!isSampleCall)$('vtag').hidden=true;
-  if(v.frame&&v.frame!==frameSeen){frameSeen=v.frame;picture('/api/kin/frame?s='+sid+'&n='+v.frame,'')}
+  duo(v);if(isSampleCall&&v.frame&&v.frame!==frameSeen){frameSeen=v.frame;picture('/api/kin/frame?s='+sid+'&n='+v.frame,'')}
   if(v.turns.length&&v.turns.length>shownTurns){shownTurns=v.turns.length;caps(v.turns,v.parent)}shots(v);notes(v);
   if(v.state==='live')$('orb').className='dot on';
   if(v.state==='processing'||v.state==='ready'||v.state==='failed'){$('orb').className='dot';if(!endedAt)endedAt=Date.now()}
