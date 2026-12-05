@@ -218,7 +218,8 @@ async function tick(){if(!sid)return;let v;try{v=await post('state',{s:sid})}cat
       if(c.sleep!=='unknown')f(c.sleep==='good'?'Slept well':'Slept badly',c.sleep==='poor');if(c.mood!=null)f('Mood '+c.mood+' of 5',c.mood<=2);
       $('summary').textContent=c.summary;if(v.voiceNotes&&v.voiceNotes.length){const vb=$('voice');vb.append(document.createTextNode('From her voice: '));v.voiceNotes.forEach((n,i)=>{if(i)vb.append(document.createTextNode(', '));vb.append(el('b',n.flag?'flag':'',n.text))});if(v.voice)vb.append(document.createTextNode(' · '+v.voice.words+' words, '+v.voice.share+'% of the talking'))}
       $('flag').hidden=!c.redFlag;if(c.redFlag)$('flag').textContent=v.parent+' mentioned '+c.redFlag+'. Kinloop told them to call 999. Ring them now.';
-      v.photos.filter(p=>p.kind==='show'&&p.read&&p.read.title).forEach(p=>$('seenBox').append(el('span','bad','Shown: '+p.read.title)))}
+      v.photos.filter(p=>p.kind==='show'&&p.read&&p.read.title&&['medicine_box','letter','appliance_display'].includes(p.read.kind)).forEach(p=>$('seenBox').append(el('span','bad','Shown: '+p.read.title)))}
+    if(v.story&&$('summary').textContent!==v.story)$('summary').textContent=v.story;
     weekStrip(v);if(!isSample&&!v.sample)mem.add(v.record);
     if(v.told){const b=$('told'),lab=v.callback==='ringing'?'Calling '+v.parent+' back with the update…':v.callback==='talking'?'On the phone to '+v.parent+' now':v.callback==='done'?'\u2713 '+v.parent+' has heard the update':'Kinloop to '+v.parent,sig=lab+v.told+(v.partial?1:0);if(b.dataset.sig!==sig){b.dataset.sig=sig;b.textContent='';b.append(el('small',null,lab),document.createTextNode(v.told));b.hidden=false}}
     people(v.tasks);const done=v.tasks.length&&v.tasks.every(t=>t.state==='confirmed');
