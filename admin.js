@@ -30,6 +30,9 @@ module.exports = function (deps) {
     // The web agents' recent sessions, and the events of one, for the "agents at work" scene.
     hsessions: async b => (await h('/sessions?size=' + Math.min(50, Math.max(1, +b.size || 20)))).json(),
     hsession: async b => (await h('/sessions/' + id(b.id))).json(),
+    // One of the agent's own screenshots. Only addresses inside H Company's trajectory store are fetched.
+    himage: async b => { const u = String(b.url || ''); if (!/^https:\/\/agp\.eu\.hcompany\.ai\/api\/v1\/trajectories\/[A-Za-z0-9\-]+\/resources\/[A-Za-z0-9._\-\/%]+$/.test(u)) throw fail(400, 'Not a trajectory image.');
+      const res = await deps.fetch(u, { headers: { Authorization: 'Bearer ' + env().HAI_API_KEY }, signal: AbortSignal.timeout(60000) }); if (!res.ok) throw fail(502, 'H Company ' + res.status); return { png: Buffer.from(await res.arrayBuffer()).toString('base64') }; },
     hevents: async b => (await h('/sessions/' + id(b.id) + '/events?size=' + Math.min(200, Math.max(1, +b.size || 100)) + '&page=' + Math.max(1, +b.page || 1))).json(),
   };
   async function handle(req, res, url, readBody, send) { if (req.method !== 'POST' || !url.startsWith('/api/admin/')) return false;
