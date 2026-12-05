@@ -27,7 +27,7 @@ module.exports = function (deps, askModel) {
   const taskButtons = (s, t) => ({ inline_keyboard: [[{ text: K.actionWords(t.kind), callback_data: 'c:' + s.id + ':' + t.id }, { text: 'Pass it on', callback_data: 'p:' + s.id + ':' + t.id }]] });
   const groupOn = () => !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID);
   function tg(s, text, markup) { if (!groupOn() || s.quiet) return Promise.resolve(null); return telegram('sendMessage', Object.assign({ chat_id: env().TELEGRAM_CHAT_ID, text }, markup ? { reply_markup: markup } : {})).catch(e => { console.log('Group message not sent', e.message); return null; }); }
-  async function sendNote(s) { if (s.sent || !groupOn() || s.quiet) return; s.sent = true; const m = await tg(s, K.digest(s.parent, s.checkin, s.tasks, now()), keyboard(s)); s.msg = m && m.message_id; if (m) s.log.push({ at: now(), text: 'Note sent to the family group' }); }
+  async function sendNote(s) { if (s.sent || !groupOn() || s.quiet) return; s.sent = true; const m = await tg(s, K.digest(s.parent, s.checkin, s.tasks, now()), keyboard(s)); s.msg = m && m.message_id; if (m) s.log.push({ at: now(), text: 'Note sent to the family group' }); closeLoop(s); }
   function agentNote(s, t) { const a = t.agent, c = a.check || {}, lines = (c.lines || []).map(l => '• ' + l).join('\n');
     if (t.kind === 'pharmacy') return tg(s, K.pharmacyNote(s.parent, t.owner, t, c, K.supply(s.checkin, s.readAt || now())), taskButtons(s, t));
     if (t.auto) return tg(s, '🛒 ' + t.owner + ', ' + s.parent + '\'s usual shop is ' + (a.signedIn ? 'in her Ocado trolley' : 'ready') + ' and pre-approved (under £' + s.shopLimit + ').\n' + lines + (a.signedIn ? '\nCheck out in the Ocado app when you can.' : '\nCheck out on Ocado when you can.'));
@@ -76,7 +76,7 @@ module.exports = function (deps, askModel) {
       if (t.state !== 'confirmed' || t.auto) agentNote(s, t); s.log.push({ at: now(), text: (a.check.matches ? 'Checked: matches what she asked' : 'Checked: ' + a.check.issue) }); }, () => {}); }
     s.log.push({ at: now(), text: (a.state === 'done' ? 'Agent finished in ' + a.took + ' seconds: ' : 'Agent stopped: ') + a.label.toLowerCase() });
     if (a.state === 'done' && s.sent && env().TELEGRAM_CHAT_ID) telegram('sendMessage', { chat_id: env().TELEGRAM_CHAT_ID, text: '🔎 ' + t.owner + ', for "' + t.what + '":\n' + a.answer }).catch(() => {});
-    pump(s); }
+    pump(s); closeLoop(s); }
   // Called while someone is watching the check-in. Looks at each working agent at most every four seconds.
   function checkAgents(s) { (s.tasks || []).forEach(t => { const a = t.agent; if (a && a.local && a.state === 'working' && now() - a.at > 600000) { a.state = 'failed'; a.answer = 'The shopping helper on the laptop did not finish.'; }
     if (!a || a.local || a.state !== 'working' || !a.id || a.busy || now() - a.checked < 4000) return; a.busy = true; a.checked = now();
@@ -104,11 +104,12 @@ module.exports = function (deps, askModel) {
   // She hears back when everything has someone on it, or when the family's time limit is up, whichever comes first.
   // If something is still open she is told so, and who has been asked; when it is sorted later, Kinloop rings her again.
   function closeLoop(s, force) { if (s.telling || !s.tasks || !s.tasks.length) return; const all = s.tasks.every(t => t.state === 'confirmed');
-    if (s.told && (!s.partial || !all)) return; if (!s.told && !all && !force) return;
+    const toldOnly = !s.waitReplies && !all && !!s.sent;
+    if (s.told && (!s.partial || !all)) return; if (!s.told && !all && !force && !toldOnly) return;
     if (s.told && (s.callback === 'ringing' || s.callback === 'talking')) return void setTimeout(() => closeLoop(s, force), 10000);
     s.telling = true; const start = now(), ready = () => !s.tasks.some(t => t.agent && (t.agent.state === 'working' || t.agent.state === 'queued' || (t.agent.state === 'done' && !t.agent.check)));
-    const go = () => { if (!ready() && now() - start < 90000) return setTimeout(go, 3000); const full = s.tasks.every(t => t.state === 'confirmed');
-      s.told = K.report(s.parent, s.tasks); s.facts = K.updateFacts(s.parent, s.tasks); s.partial = !full; s.round = (s.round || 0) + 1; s.callback = ''; s.toldAt = now(); s.telling = false;
+    const go = () => { if (!ready() && now() - start < (toldOnly ? 360000 : 90000)) return setTimeout(go, 3000); const full = s.tasks.every(t => t.state === 'confirmed');
+      const told = !s.waitReplies && !full && !!s.sent; s.told = K.report(s.parent, s.tasks, { told }); s.facts = K.updateFacts(s.parent, s.tasks, { told }); s.partial = !full && !told; s.round = (s.round || 0) + 1; s.callback = ''; s.toldAt = now(); s.telling = false;
       s.log.push({ at: now(), text: full ? s.parent + ' told what has been sorted' : s.parent + ' told what is sorted and what is still open' }); };
     go(); }
   const hhmm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
@@ -116,7 +117,7 @@ module.exports = function (deps, askModel) {
   const routes = {
     config: async () => ({ agentId: /^[A-Za-z0-9_]{8,64}$/.test(env().ELEVENLABS_AGENT_ID || '') ? env().ELEVENLABS_AGENT_ID : '', telegram: !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID), bot: !!env().TELEGRAM_BOT_TOKEN, model: !!env().FEATHERLESS_API_KEY, agents: !!env().HAI_API_KEY, groupError: lastTg }),
     session: async (b, ip) => { limit(ip, 'session', 80); sweep(); const id = crypto.randomBytes(9).toString('hex'), family = K.cleanFamily(b.family); if (!family.length) throw fail(400, 'Add at least one family member.');
-      sessions.set(id, { id, at: now(), state: 'waiting', parent: String(b.parent || 'Mum').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'Mum', child: String(b.child || '').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'your family', family, history: K.cleanHistory(b.history, now()), sample: b.sample === true, postcode: K.cleanPostcode(b.postcode), quiet: b.quiet === true, shopLimit: Math.max(0, Math.min(200, Math.round(+b.shopLimit) || 0)), usuals: K.cleanUsuals(b.usuals), played: b.played === true, signedIn: b.signedIn === true, updateMins: Math.max(1, Math.min(240, Math.round(+b.updateMins) || 30)), retryMins: Math.max(1, Math.min(60, Math.round(+b.retryMins) || 10)), turns: [], photos: [], log: [] }); return { id }; },
+      sessions.set(id, { id, at: now(), state: 'waiting', parent: String(b.parent || 'Mum').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'Mum', child: String(b.child || '').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'your family', family, history: K.cleanHistory(b.history, now()), sample: b.sample === true, postcode: K.cleanPostcode(b.postcode), quiet: b.quiet === true, shopLimit: Math.max(0, Math.min(200, Math.round(+b.shopLimit) || 0)), usuals: K.cleanUsuals(b.usuals), played: b.played === true, signedIn: b.signedIn === true, updateMins: Math.max(1, Math.min(240, Math.round(+b.updateMins) || 30)), retryMins: Math.max(0.25, Math.min(60, +b.retryMins || 10)), waitReplies: b.waitReplies === true, turns: [], photos: [], log: [] }); return { id }; },
     hello: async b => { const s = get(b.s); return { parent: s.parent, child: s.child, state: s.state, last: K.recall(s.history), usuals: s.usuals || 'Not known yet.' }; },
     turn: async b => { const s = get(b.s); if (s.state !== 'waiting' && s.state !== 'live') return { ok: true }; s.state = 'live'; const m = String(b.message || '').trim().slice(0, 600); if (m && s.turns.length < 80) s.turns.push({ role: b.role === 'agent' ? 'agent' : 'user', message: m, at: now() }); return { ok: true }; },
     photo: async b => { const s = get(b.s), d = String(b.image || ''); if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 700000) throw fail(400, 'That photo could not be used.'); if (s.photos.length >= 5) throw fail(400, 'That is enough photos for one call.');
@@ -140,10 +141,10 @@ module.exports = function (deps, askModel) {
     callback: async b => { const s = get(b.s), p = ['ringing', 'talking', 'done'].includes(b.phase) ? b.phase : ''; if (p && s.told && s.callback !== 'done') { s.callback = p; if (p === 'done') tg(s, '📞 Kinloop rang ' + s.parent + ' and told her:\n' + s.told); s.log.push({ at: now(), text: p === 'ringing' ? 'Calling ' + s.parent + ' back' : p === 'talking' ? s.parent + ' answered the call-back' : s.parent + ' has heard the update' }); } return { ok: true }; },
     shown: async b => { const s = get(b.s), p = s.photos.find(x => x.id === b.p); if (!p) throw fail(404, 'Not found.'); const r = await readShown(p); return { title: r.title, details: r.details, kind: r.kind }; },
     frame: async b => { const s = get(b.s), d = String(b.image || ''); if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 120000) throw fail(400, 'That picture could not be used.'); if (s.state === 'waiting' || s.state === 'live') { s.frame = d; s.frameN = (s.frameN || 0) + 1; } return { ok: true }; },
-    state: async b => { const s = get(b.s); checkAgents(s); if (s.readAt && !s.told && now() - s.readAt > s.updateMins * 60000) closeLoop(s, true); return view(s); },
+    state: async b => { const s = get(b.s); checkAgents(s); if (s.readAt && !s.told && now() - s.readAt > s.updateMins * 60000) closeLoop(s, true); else if (s.state === 'ready') closeLoop(s); return view(s); },
     // Her phone rang and she didn't pick up. The first time it tries again later; the second time the family group is told.
-    missed: async b => { const s = get(b.s); if (s.state !== 'waiting') return {}; s.tries = s.tries || []; if (s.tries.length >= 2) return {}; s.tries.push(hhmm(now())); s.log.push({ at: now(), text: 'No answer at ' + s.tries[s.tries.length - 1] });
-      if (s.tries.length < 2) return { retry: s.retryMins * 60000 }; tg(s, K.missedNote(s.parent, s.tries)); s.log.push({ at: now(), text: 'Family told ' + s.parent + ' did not answer' }); return {}; },
+    missed: async b => { const s = get(b.s); if (s.state !== 'waiting') return {}; s.tries = s.tries || []; if (s.tries.length >= 3) return {}; s.tries.push(hhmm(now())); s.log.push({ at: now(), text: 'No answer at ' + s.tries[s.tries.length - 1] });
+      if (s.tries.length < 3) return { retry: Math.round(s.retryMins * 60000) }; tg(s, K.missedNote(s.parent, s.tries)); s.log.push({ at: now(), text: 'Family told ' + s.parent + ' did not answer' }); return {}; },
     confirm: async b => { const s = get(b.s), t = (s.tasks || []).find(x => x.id === b.task); if (!t) throw fail(404, 'That task was not found.'); t.state = 'confirmed'; t.by = String(b.name || t.owner).slice(0, 24); t.at = now(); s.log.push({ at: now(), text: t.by + ' confirmed: ' + t.what }); refreshNote(s); closeLoop(s); return view(s); },
     send: async (b, ip) => { limit(ip, 'send', 20); const s = get(b.s), chat = env().TELEGRAM_CHAT_ID; if (!s.tasks || s.state !== 'ready') throw fail(400, 'The call has not been read yet.'); if (!chat) throw fail(503, 'The family group is not connected yet.'); if (s.sent) return view(s);
       const wave = s.photos.find(p => p.kind === 'wave');
