@@ -38,7 +38,7 @@ module.exports = function (deps, askModel) {
     try {
       s.state = 'processing'; const text = s.transcript || K.toText(s.turns, s.parent), words = K.parentWords(text);
       const jobs = [askModel(K.extractPrompt(text, s.parent, s.usuals), 700).then(v => K.cleanCheckin(v, words))];
-      s.photos.filter(p => p.kind === 'show').forEach(p => jobs.push(askModel([{ type: 'text', text: K.readPrompt() }, { type: 'image_url', image_url: { url: p.data } }], 400).then(v => { p.read = K.cleanShown(v); return p.read; }, () => { p.read = K.cleanShown(null); return p.read; })));
+      s.photos.filter(p => p.kind === 'show').forEach(p => jobs.push(readShown(p)));
       const [checkin, ...shown] = await Promise.all(jobs);
       s.readAt = now(); s.voice = K.measure(s.turns); s.voiceNotes = K.compareVoice(s.voice, K.usual(s.history)); const said = K.merge(checkin, shown); s.patterns = K.patterns(s.history, said, s.readAt).map(p => ({ key: p.key, text: p.text, good: !!p.good }));
       s.checkin = K.withPatterns(said, K.patterns(s.history, said, s.readAt)); s.tasks = K.assign(s.checkin, s.family, s.readAt); s.state = 'ready'; startAgents(s); sendNote(s); s.log.push({ at: now(), text: 'Call read: ' + s.tasks.length + ' task' + (s.tasks.length === 1 ? '' : 's') + ' assigned' });
@@ -81,9 +81,11 @@ module.exports = function (deps, askModel) {
   const trials = new Map();
 
   // When every task has been taken, the parent is told what was sorted. Her phone page shows it and reads it out.
+  function readShown(p) { if (!p.reading) p.reading = askModel([{ type: 'text', text: K.readPrompt() }, { type: 'image_url', image_url: { url: p.data } }], 400).then(v => { p.read = K.cleanShown(v); return p.read; }, () => { p.read = K.cleanShown(null); return p.read; }); return p.reading; }
   function closeLoop(s) { if (s.told || s.telling || !s.tasks.length || !s.tasks.every(t => t.state === 'confirmed')) return; s.telling = true;
-    const plain = K.report(s.parent, s.tasks), tell = msg => { if (s.told) return; s.told = msg; s.toldAt = now(); s.log.push({ at: now(), text: s.parent + ' told what has been sorted' }); };
-    setTimeout(() => tell(plain), 15000); askModel(K.reportPrompt(s.parent, s.tasks), 200).then(v => tell(K.cleanReport(v, plain)), () => tell(plain)); }
+    const start = now(), ready = () => !s.tasks.some(t => t.agent && (t.agent.state === 'working' || t.agent.state === 'queued' || (t.agent.state === 'done' && !t.agent.check)));
+    const go = () => { if (s.told) return; if (!ready() && now() - start < 90000) return setTimeout(go, 3000); s.told = K.report(s.parent, s.tasks); s.facts = K.updateFacts(s.parent, s.tasks); s.toldAt = now(); s.log.push({ at: now(), text: s.parent + ' told what has been sorted' }); };
+    go(); }
 
   const routes = {
     config: async () => ({ agentId: /^[A-Za-z0-9_]{8,64}$/.test(env().ELEVENLABS_AGENT_ID || '') ? env().ELEVENLABS_AGENT_ID : '', telegram: !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID), bot: !!env().TELEGRAM_BOT_TOKEN, model: !!env().FEATHERLESS_API_KEY, agents: !!env().HAI_API_KEY, groupError: lastTg }),
@@ -97,10 +99,11 @@ module.exports = function (deps, askModel) {
     trial: async (b, ip) => { limit(ip, 'trial', 24); const text = TRIALS[b.id]; if (!text) throw fail(404, 'No such trial.'); const j = await hcall('/sessions', { agent: 'h/web-surfer-flash', messages: text, max_time_s: 420 }); trials.set(String(j.id), { id: b.id, at: now() }); return { run: j.id, url: j.agent_view_url || '' }; },
     trialstate: async b => { const t = trials.get(String(b.run)); if (!t) throw fail(404, 'No such run.'); const st = await hcall('/sessions/' + encodeURIComponent(b.run) + '/status'), status = String((st && (st.status && st.status.status || st.status)) || ''); if (!H_DONE.includes(status)) return { status, secs: Math.round((now() - t.at) / 1000) }; const full = await hcall('/sessions/' + encodeURIComponent(b.run)); return { status, done: true, secs: Math.round((now() - t.at) / 1000), answer: String(full.latest_answer || '').slice(0, 2500), steps: full.status && full.status.steps }; },
     latest: async () => { let best = null; for (const s of sessions.values()) if (s.state !== 'waiting' && (!best || s.at > best.at)) best = s; return best ? { s: best.id } : {}; },
-    next: async () => { let best = null, told = null; for (const s of sessions.values()) { if (s.state === 'waiting' && !s.played && now() - s.at < 15 * 60000 && (!best || s.at > best.at)) best = s; if (s.told && now() - s.toldAt < 30 * 60000 && (!told || s.toldAt > told.toldAt)) told = s; } return best ? { s: best.id } : told ? { said: told.told, key: told.id } : {}; },
+    next: async () => { let best = null, told = null; for (const s of sessions.values()) { if (s.state === 'waiting' && !s.played && now() - s.at < 15 * 60000 && (!best || s.at > best.at)) best = s; if (s.told && now() - s.toldAt < 30 * 60000 && (!told || s.toldAt > told.toldAt)) told = s; } return best ? { s: best.id } : told ? { said: told.told, facts: told.facts || '', key: told.id } : {}; },
     look: async b => { const s = get(b.s); if (!s.frame || s.state !== 'live' || s.looking || now() - (s.lookAt || 0) < 7000) return { sees: s.sees || '' }; s.looking = true; s.lookAt = now();
       try { const v = K.cleanSees(await askModel([{ type: 'text', text: K.lookPrompt() }, { type: 'image_url', image_url: { url: s.frame } }], 60)); if (v) s.sees = v; } catch (e) {} s.looking = false; return { sees: s.sees || '' }; },
     callback: async b => { const s = get(b.s), p = ['ringing', 'talking', 'done'].includes(b.phase) ? b.phase : ''; if (p && s.told && s.callback !== 'done') { s.callback = p; if (p === 'done') tg(s, '📞 Kinloop rang ' + s.parent + ' and told her:\n' + s.told); s.log.push({ at: now(), text: p === 'ringing' ? 'Calling ' + s.parent + ' back' : p === 'talking' ? s.parent + ' answered the call-back' : s.parent + ' has heard the update' }); } return { ok: true }; },
+    shown: async b => { const s = get(b.s), p = s.photos.find(x => x.id === b.p); if (!p) throw fail(404, 'Not found.'); const r = await readShown(p); return { title: r.title, details: r.details, kind: r.kind }; },
     frame: async b => { const s = get(b.s), d = String(b.image || ''); if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 120000) throw fail(400, 'That picture could not be used.'); if (s.state === 'waiting' || s.state === 'live') { s.frame = d; s.frameN = (s.frameN || 0) + 1; } return { ok: true }; },
     state: async b => { const s = get(b.s); checkAgents(s); return view(s); },
     confirm: async b => { const s = get(b.s), t = (s.tasks || []).find(x => x.id === b.task); if (!t) throw fail(404, 'That task was not found.'); t.state = 'confirmed'; t.by = String(b.name || t.owner).slice(0, 24); t.at = now(); s.log.push({ at: now(), text: t.by + ' confirmed: ' + t.what }); refreshNote(s); closeLoop(s); return view(s); },

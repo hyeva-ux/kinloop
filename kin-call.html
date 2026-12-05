@@ -96,7 +96,8 @@ async function camera(){try{if(stream)stream.getTracks().forEach(t=>t.stop());st
 function snap(kind){const v=$('video');if(!v.videoWidth)return say('The camera is not on, so I can\'t take a photo.');const k=Math.min(1,1024/Math.max(v.videoWidth,v.videoHeight)),c=document.createElement('canvas');c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);
   const x=c.getContext('2d');if(kind==='wave'&&facing==='user'){x.translate(c.width,0);x.scale(-1,1)}x.drawImage(v,0,0,c.width,c.height);
   $('flash').style.opacity=.9;setTimeout(()=>$('flash').style.opacity=0,120);
-  post('photo',{image:c.toDataURL('image/jpeg',.8),kind}).then(()=>{$('tag').textContent=kind==='wave'?'Wave sent':'Got it';tell(kind==='wave'?'The person just pressed the wave button; a photo of them waving will go to their family. Thank them warmly in a few words.':'The person just pressed the Show button and held something up to the camera; the photo was captured and their family will see what it says. Say you\'ve got it, in a few words, and carry on.');setTimeout(clock,2500)}).catch(e=>say(e.message))}
+  post('photo',{image:c.toDataURL('image/jpeg',.8),kind}).then(r=>{$('tag').textContent=kind==='wave'?'Wave sent':'Got it';if(kind==='wave'){tell('The person just pressed the wave button; a photo of them waving will go to their family. Thank them warmly in a few words.');return setTimeout(clock,2500)}
+    tell('The person is holding something up to the camera. Say you are just having a look, in a few words, and wait.');post('shown',{p:r.id}).then(x=>{tell(x.title?'What they are holding up is: '+x.title+(x.details?'. '+x.details:'')+'. Tell them what it is in a few plain words, then carry on. Do not say what any medicine is for.':'The picture was not clear enough to read. Ask them to hold it a little closer and press Show again.');setTimeout(clock,2500)}).catch(()=>{})}).catch(e=>say(e.message))}
 // The family's screen shows the call: a small picture goes up about once a second while the call is on. Only the latest one is held, in memory, and it goes when the check-in expires.
 function frame(){const v=$('video');if(ended||!t0||!v.videoWidth)return;const k=360/Math.max(v.videoWidth,v.videoHeight),c=document.createElement('canvas');c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);const x=c.getContext('2d');if(facing==='user'){x.translate(c.width,0);x.scale(-1,1)}x.drawImage(v,0,0,c.width,c.height);post('frame',{image:c.toDataURL('image/jpeg',.6)}).catch(()=>{})}
 setInterval(frame,1100);
@@ -125,14 +126,14 @@ async function scriptedCall(){t0=Date.now();clock();$('typed').hidden=false;
 
 async function finish(){if(updateMode)return endUpdate();if(ended)return;ended=true;try{speechSynthesis.cancel()}catch(e){}try{conv&&conv.endSession()}catch(e){}try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}
   $('call').hidden=true;$('bye').hidden=false;try{await post('finish')}catch(e){$('byeSub').textContent=e.message}if(!S0)afterCall()}
-async function afterCall(){const key=S;for(let i=0;i<720;i++){await sleep(2500);try{const r=await post('next');if(r.said&&r.key===key){callBack(r.said);return}}catch(e){}}}
+async function afterCall(){const key=S;for(let i=0;i<720;i++){await sleep(2000);try{const r=await post('next');if(r.said&&r.key===key){callBack(r.said,r.facts);return}}catch(e){}}}
 // The loop ends with a short call back to her: the phone rings again and Kinloop tells her who is doing what. If the voice agent isn't set up, or she doesn't answer, the same words stay on the screen.
 let updateMode=false,updateText='',sortedText='';
 const plainUpdate=t=>String(t||'').replace(/^.*?(all sorted|in hand)\.\s*/i,'').trim();
 function showSorted(){$('ring').hidden=true;$('call').hidden=true;$('bye').hidden=false;$('byeHead').textContent='All sorted';$('byeSub').textContent=sortedText.replace(/\.\s+/g,'.\n')}
-async function callBack(said){callNo++;sortedText=plainUpdate(said);updateText=sortedText;updateMode=true;ended=false;conv=null;
+async function callBack(said,facts){callNo++;sortedText=plainUpdate(said);updateText=facts||sortedText;updateMode=true;ended=false;conv=null;
   if(!cfg.agentId||!unlocked){showSorted();try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}return}
-  await sleep(2500);$('bye').hidden=true;$('call').hidden=true;$('ring').hidden=false;$('answer').hidden=false;$('answer').disabled=false;$('hello').textContent='Calling back with an update';document.querySelector('.face').style.opacity=1;
+  await sleep(600);$('bye').hidden=true;$('call').hidden=true;$('ring').hidden=false;$('answer').hidden=false;$('answer').disabled=false;$('hello').textContent='Calling back with an update';document.querySelector('.face').style.opacity=1;
   post('callback',{phase:'ringing'}).catch(()=>{});autoAnswer()}
 let updateEnded=false;function endUpdate(){if(updateEnded)return;updateEnded=true;ringCycle(false);clearTimeout(voiceTimer);waitingVoice=false;try{conv&&conv.endSession()}catch(e){}showSorted();post('callback',{phase:'done'}).catch(()=>{})}
 // Answering by voice. The Kinloop agent itself rings out "Margaret, it's Kinloop calling" and listens; the call screen and camera open only when she answers.
@@ -142,7 +143,7 @@ function missed(){if(updateMode)return endUpdate();waitingVoice=false;clearTimeo
 async function voiceAnswer(){if(!cfg.agentId){$('about').textContent='Tap the green button to answer.';return}waitingVoice=true;$('about').textContent='Say "answer"';
   try{await agentCall()}catch(e){console.log(e);waitingVoice=false;$('about').textContent='Tap the green button to answer.';return}
   voiceTimer=setTimeout(()=>{if(waitingVoice)missed()},45000)}
-$('answer').onclick=async()=>{if(waitingVoice){pickUp();return}if(updateMode){$('answer').disabled=true;try{await voiceAnswer()}catch(e){}pickUp();return}ringCycle(false);$('answer').disabled=true;$('err').textContent='';try{$('ring').hidden=true;$('call').hidden=false;await camera();if(cfg.agentId){try{await agentCall()}catch(e){console.log(e);await scriptedCall()}}else scriptedCall()}catch(e){$('ring').hidden=false;$('call').hidden=true;$('err').textContent=e.message;$('answer').disabled=false}};
+$('answer').onclick=async()=>{if(!unlocked){try{bell.currentTime=0;await bell.play();bell.pause();bell.currentTime=0;unlocked=true}catch(e){}}keepAwake();if(waitingVoice){pickUp();return}if(updateMode){$('answer').disabled=true;try{await voiceAnswer()}catch(e){}pickUp();return}ringCycle(false);$('answer').disabled=true;$('err').textContent='';try{$('ring').hidden=true;$('call').hidden=false;await camera();if(cfg.agentId){try{await agentCall()}catch(e){console.log(e);await scriptedCall()}}else scriptedCall()}catch(e){$('ring').hidden=false;$('call').hidden=true;$('err').textContent=e.message;$('answer').disabled=false}};
 $('wave').onclick=()=>snap('wave');$('show').onclick=()=>snap('show');$('hang').onclick=finish;$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';camera()};
 // The fixed link on her home screen. One tap on "Ready" lets the page ring out loud and listen for "answer"; after that, calls need no tapping at all.
 let ac=null,ringing=null,heard=null,saidKey='';
@@ -153,16 +154,18 @@ function ringWav(){const rate=16000,len=rate*3,b=new ArrayBuffer(44+len*2),v=new
 const bell=new Audio(ringWav());window.kinBell=bell;bell.loop=true;bell.setAttribute('playsinline','');
 function ringTone(on){try{if(on){bell.currentTime=0;bell.play().catch(()=>{})}else bell.pause()}catch(e){}}
 // Rings for ten seconds and then answers by itself, so she has nothing to press. The phone only allows sound after one tap since the page opened, so without that tap the call still shows, silently, with the green button.
-let unlocked=false,ringTimer=null;
+let unlocked=false,ringTimer=null,awake=null;
+async function keepAwake(){try{if(!awake&&navigator.wakeLock){awake=await navigator.wakeLock.request('screen');awake.addEventListener('release',()=>{awake=null})}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&unlocked)keepAwake()});
 function ringCycle(on){clearTimeout(ringTimer);if(!on){try{bell.pause()}catch(e){}return}}
 async function autoAnswer(){if(!unlocked){$('about').textContent='Tap the green button to answer.';return}
   // Two rings, then Kinloop's own voice says who is calling and waits for her to say "answer".
   const live=()=>!$('answer').disabled&&!$('ring').hidden;try{bell.currentTime=0;await bell.play()}catch(e){}$('about').textContent='Kinloop is calling';
-  for(let i=0;i<5&&live();i++)await sleep(1000);try{bell.pause()}catch(e){}if(live())voiceAnswer()}
+  for(let i=0;i<3&&live();i++)await sleep(1000);try{bell.pause()}catch(e){}if(live())voiceAnswer()}
 function sayAloud(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=.95;u.lang='en-GB';speechSynthesis.speak(u)}catch(e){}}
 async function waitForCall(){const face=document.querySelector('.face'),rb=$('ready');$('hello').textContent='No call just now';face.style.opacity=.35;$('answer').hidden=true;
   $('about').textContent='Tap once so this phone can ring.';rb.hidden=false;
-  rb.onclick=async()=>{try{bell.currentTime=0;await bell.play();await sleep(150);bell.pause();bell.currentTime=0}catch(e){}try{const u=new SpeechSynthesisUtterance('ready');u.volume=0;speechSynthesis.speak(u)}catch(e){}try{const m=await navigator.mediaDevices.getUserMedia({audio:true,video:true});m.getTracks().forEach(t=>t.stop())}catch(e){}unlocked=true;rb.hidden=true;if($('answer').hidden)$('about').textContent='Keep this page open. Kinloop will ring here.';else autoAnswer()};
+  rb.onclick=async()=>{try{bell.currentTime=0;await bell.play();await sleep(150);bell.pause();bell.currentTime=0}catch(e){}try{const u=new SpeechSynthesisUtterance('ready');u.volume=0;speechSynthesis.speak(u)}catch(e){}try{const m=await navigator.mediaDevices.getUserMedia({audio:true,video:true});m.getTracks().forEach(t=>t.stop())}catch(e){}unlocked=true;keepAwake();rb.hidden=true;if($('answer').hidden)$('about').textContent='Keep this page open. Kinloop will ring here.';else autoAnswer()};
   for(;;){try{const r=await post('next');if(r.s){S=r.s;break}if(r.said&&r.key!==saidKey){saidKey=r.key;$('hello').textContent=r.said.replace(/^.*?in hand\.\s*/,'');$('hello').style.fontSize='19px';if(unlocked)sayAloud(r.said)}}catch(e){}await sleep(2500)}
   rb.hidden=true;$('hello').style.fontSize='';$('answer').hidden=false;face.style.opacity=1;autoAnswer()}
 (async()=>{try{cfg=await post('config');if(!S)await waitForCall();info=await post('hello');$('hello').textContent='Your morning call'}catch(e){$('hello').textContent='This call has ended.';$('about').textContent='Ask your family to send a new link.';$('answer').hidden=true}})();

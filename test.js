@@ -58,7 +58,7 @@ server.listen(0, async () => { const base = 'http://localhost:' + server.address
       const { id } = await kp('session', { parent: 'Margaret', child: 'Emma', played: true, family: [{ name: 'James', minutes: 15, load: 0 }] }); await kp('finish', { s: id, transcript: 'Margaret: I need milk' });
       let st; for (let i = 0; i < 20; i++) { st = await kp('state', { s: id }); if (st.state === 'ready') break; await new Promise(r => setTimeout(r, 30)); }
       await kp('confirm', { s: id, task: st.tasks[0].id, name: 'James' }); let told = ''; for (let i = 0; i < 20 && !told; i++) { told = (await kp('state', { s: id })).told; await new Promise(r => setTimeout(r, 30)); }
-      check('when every task is taken, Margaret is told', /All sorted/.test(told));
+      check('when every task is taken, Margaret is told', /in hand/.test(told));
       check('a sample call never rings her phone', !(await kp('next', {})).s); }
   } catch (e) { out.push('FAIL server: ' + e.message); }
   server.close(); out.forEach(l => console.log(l)); const failed = out.filter(l => l.startsWith('FAIL')).length;
