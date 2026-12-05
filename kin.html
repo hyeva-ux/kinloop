@@ -18,6 +18,10 @@ button{font:500 14px var(--f);color:var(--ink);background:none;border:none;curso
 /* before the call */
 #idle{height:100vh;display:grid;grid-template-columns:1fr auto;gap:60px;align-items:center;padding:0 clamp(28px,6vw,110px)}
 .brand{font:600 22px var(--f);letter-spacing:-.02em}
+.hero{max-width:1100px}.hero .mark{font:700 clamp(84px,12vw,190px)/.9 var(--f);letter-spacing:-.055em;color:#fff}
+.hero h1.tag{font:500 clamp(28px,3.1vw,48px)/1.18 var(--f);letter-spacing:-.025em;margin:34px 0 0;max-width:none;color:#fff}.hero h1.tag span{color:#B9A2FF}
+.hero .acts{display:flex;gap:14px;margin-top:54px;flex-wrap:wrap;align-items:center}
+
 h1{font:500 clamp(40px,5.4vw,84px)/1.02 var(--f);letter-spacing:-.035em;margin:26px 0 0;max-width:13em;text-wrap:balance}h1 span{color:var(--faint)}
 .qr{background:#fff;border-radius:28px;padding:18px}.qr canvas{display:block}.qrcap{text-align:center;margin-top:16px;font:500 22px var(--f);letter-spacing:-.02em}.qrcap small{display:block;font:400 14px var(--f);color:var(--soft);letter-spacing:0;margin-top:4px}
 /* the call */
@@ -70,12 +74,12 @@ pre{font:400 13px/1.5 var(--f);white-space:pre-wrap;background:#141417;border-ra
 </head>
 <body>
 <section id="idle">
-  <div><span class="brand">Kinloop</span>
-    <h1>One short call each morning. <span>Then what she needs gets sorted.</span></h1>
-    <p id="sched" style="margin:28px 0 0;font:400 19px var(--f);color:var(--soft)"></p>
-    <div style="display:flex;gap:12px;margin-top:22px;flex-wrap:wrap;align-items:center"><button class="pill big" id="go">Call Margaret now</button><button class="pill big line" id="s0">Play a sample call</button><button class="quiet" id="setupBtn0" style="margin-left:8px">Setup</button></div>
+  <div class="hero"><div class="mark">Kinloop</div>
+    <h1 class="tag">It checks in, and sorts it out,<br><span>so you’re always in the loop.</span></h1>
+    <p id="sched" hidden></p>
+    <div class="acts"><button class="pill big" id="go">Call Margaret now</button><button class="pill big line" id="setupBtn0">Setup</button><button id="s0" hidden></button></div>
     <p id="idleErr" role="alert" style="color:var(--red);margin-top:14px;min-height:22px"></p></div>
-  <div id="qrWrap" hidden><div class="qr"><canvas id="qr" width="300" height="300"></canvas></div><div class="qrcap"><span id="qrHead"></span><small>Her phone rings on its Kinloop page. Or scan this.</small><a id="qrLink" class="quiet" style="display:block;margin-top:10px" target="_blank" rel="noopener"></a></div></div>
+  <div id="qrWrap" hidden><div class="qr" hidden><canvas id="qr" width="300" height="300"></canvas></div><div class="qrcap"><span id="qrHead"></span><small>Her phone rings on its Kinloop page.</small><a id="qrLink" hidden></a></div></div>
 </section>
 
 <section id="live" hidden>
@@ -166,7 +170,7 @@ try{$('fSigned').checked=localStorage.getItem('kinloop.ocado')==='1'}catch(e){}$
 const callTime=()=>$('fTime').value||'10:00';$('fTime').value=saved.time||'10:00';$('fTime').onchange=()=>{try{const x=JSON.parse(localStorage.getItem('kinloop.setup'))||{};x.time=callTime();localStorage.setItem('kinloop.setup',JSON.stringify(x))}catch(e){}schedLine()};
 function schedLine(){const p=$('fParent').value.trim()||'Margaret',[h,m]=callTime().split(':').map(Number),n=new Date(),t=new Date();t.setHours(h,m,0,0);const done=localStorage.getItem('kinloop.called')===Kin.dayKey(Date.now());if(done||t<n)t.setDate(t.getDate()+1);const mins=Math.round((t-n)/60000);$('sched').textContent='Kinloop calls '+p+' every day at '+callTime()+'. Next call '+(mins<60?'in '+mins+' min':(t.getDate()===n.getDate()?'today':'tomorrow')+' at '+callTime())+'.';$('go').textContent='Call '+p+' now'}
 schedLine();setInterval(()=>{schedLine();const [h,m]=callTime().split(':').map(Number),n=new Date();if(!sid&&!$('idle').hidden&&n.getHours()===h&&n.getMinutes()===m&&localStorage.getItem('kinloop.called')!==Kin.dayKey(Date.now()))start(0)},20000);$('s0').onclick=()=>start(2);$('s1').onclick=()=>start(1);
-$('restart').onclick=()=>{clearInterval(poll);sid='';try{localStorage.removeItem('kinloop.sid')}catch(e){}t0=0;stage(false);$('qrWrap').hidden=true;$('go').hidden=false;$('s0').hidden=false};
+$('restart').onclick=()=>{clearInterval(poll);sid='';try{localStorage.removeItem('kinloop.sid')}catch(e){}t0=0;stage(false);$('qrWrap').hidden=true;$('go').hidden=false};
 
 // ---------- the call ----------
 const tail=(t,max)=>{t=String(t||'').trim();if(t.length<=max)return t;const parts=t.match(/[^.!?]+[.!?]*/g)||[t];let out='';for(let i=parts.length-1;i>=0;i--){if((parts[i]+out).length>max&&out)break;out=parts[i]+out}return out.trim().slice(-max)};
