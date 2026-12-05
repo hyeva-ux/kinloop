@@ -40,7 +40,9 @@ t('kinloop: she is told what is done and what is still open, and the family hear
   const r = K.report('Margaret', tasks); assert.ok(/where things are/.test(r) && /Not sorted yet: arrange for someone to fix your boiler/.test(r) && /Emma has been asked/.test(r) && !/in hand/.test(r));
   assert.ok(/Not sorted yet/.test(K.updateFacts('Margaret', tasks))); tasks[1].state = 'confirmed'; assert.ok(/in hand/.test(K.report('Margaret', tasks)));
   assert.strictEqual(K.missedNote('Margaret', ['10:00', '10:10']), '📵 Margaret didn\'t answer Kinloop\'s call at 10:00 or 10:10. Can someone give her a ring?');
-  const p = K.pharmacyNote('Margaret', 'Emma', {}, { item: 'Propranolol 40mg', place: 'Boots, 210 Roman Road', hours: '9:00-18:00' }); assert.ok(/Emma, Margaret's running low on Propranolol 40mg/.test(p) && /Her pharmacy: Boots, 210 Roman Road, open 9:00-18:00/.test(p)); });
+  const sat = new Date('2026-12-05T09:00:00Z').getTime(); assert.strictEqual(K.supply({ left: 3, perDay: 1, meds: 'taken' }, sat), 'She has 3 left, one a day: enough until Tuesday.'); assert.strictEqual(K.supply({ left: 3, perDay: 1, meds: 'missed' }, sat), 'She has 3 left, one a day: enough until Monday.');
+  assert.strictEqual(K.supply({ left: 3, perDay: null }, sat), ''); assert.strictEqual(K.supply({ left: 1, perDay: 2, meds: 'taken' }, sat), 'She has 1 left, two a day: she needs more by tomorrow.'); assert.strictEqual(K.cleanCheckin({ meds_left: '3', per_day: 1.5 }, '').perDay, null);
+  const p = K.pharmacyNote('Margaret', 'Emma', {}, { item: 'Propranolol 40mg', place: 'Boots, 210 Roman Road', hours: '9:00-18:00' }, K.supply({ left: 3, perDay: 1, meds: 'taken' }, sat)); assert.ok(/enough until Tuesday/.test(p)); assert.ok(/Emma, Margaret's running low on Propranolol 40mg/.test(p) && /Her pharmacy: Boots, 210 Roman Road, open 9:00-18:00/.test(p)); });
 
 // The server end to end, with the model and Telegram replaced by stand-ins.
 const { server, deps } = require('./server.js');

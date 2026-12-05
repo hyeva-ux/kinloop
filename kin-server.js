@@ -29,7 +29,7 @@ module.exports = function (deps, askModel) {
   function tg(s, text, markup) { if (!groupOn() || s.quiet) return Promise.resolve(null); return telegram('sendMessage', Object.assign({ chat_id: env().TELEGRAM_CHAT_ID, text }, markup ? { reply_markup: markup } : {})).catch(e => { console.log('Group message not sent', e.message); return null; }); }
   async function sendNote(s) { if (s.sent || !groupOn() || s.quiet) return; s.sent = true; const m = await tg(s, K.digest(s.parent, s.checkin, s.tasks, now()), keyboard(s)); s.msg = m && m.message_id; if (m) s.log.push({ at: now(), text: 'Note sent to the family group' }); }
   function agentNote(s, t) { const a = t.agent, c = a.check || {}, lines = (c.lines || []).map(l => '• ' + l).join('\n');
-    if (t.kind === 'pharmacy') return tg(s, K.pharmacyNote(s.parent, t.owner, t, c), taskButtons(s, t));
+    if (t.kind === 'pharmacy') return tg(s, K.pharmacyNote(s.parent, t.owner, t, c, K.supply(s.checkin, s.readAt || now())), taskButtons(s, t));
     if (t.auto) return tg(s, '🛒 ' + t.owner + ', ' + s.parent + '\'s usual shop is ready and pre-approved (under £' + s.shopLimit + ').\n' + lines + '\nCheck out on Ocado when you can.');
     return tg(s, '🔎 ' + t.owner + ', for ' + s.parent + ': ' + t.what + '\n\n' + (c.headline || 'The agent has finished') + (lines ? '\n' + lines : '') + (c.issue ? '\n⚠️ Check: ' + c.issue : '') + (c.next ? '\nNext: ' + c.next : ''), taskButtons(s, t)); }
   const refreshNote = s => { if (s.msg && groupOn()) telegram('editMessageReplyMarkup', { chat_id: env().TELEGRAM_CHAT_ID, message_id: s.msg, reply_markup: keyboard(s) }).catch(() => {}); };
