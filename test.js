@@ -80,8 +80,13 @@ server.listen(0, async () => { const base = 'http://localhost:' + server.address
         return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ ate: 'yes', needs: [{ what: 'Buy milk', kind: 'shopping' }, { what: 'Arrange for someone to fix the boiler', kind: 'home' }], summary: 's' }) } }] }) }; };
       const kp = (n, b) => fetch(base + '/api/kin/' + n, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
       const fam = [{ name: 'James', minutes: 15, load: 0 }, { name: 'Emma', minutes: 45, load: 0 }];
-      const a = await kp('session', { parent: 'Margaret', child: 'Emma', family: fam, retryMins: 1 }); const first = await kp('missed', { s: a.id }), second = await kp('missed', { s: a.id }), third = await kp('missed', { s: a.id }), fourth = await kp('missed', { s: a.id });
-      check('no answer: she is rung three times, then the family is told once', first.retry === 60000 && second.retry === 60000 && !third.retry && !fourth.retry && sent.filter(x => /didn't pick up any of Kinloop's 3 calls/.test(x)).length === 1);
+      const clk0 = deps.now, T0 = Date.now(), at = sec => { deps.now = () => T0 + sec * 1000; };
+      at(0); const a = await kp('session', { parent: 'Margaret', child: 'Emma', family: fam, retryMins: 1 }); const seen = [];
+      for (const sec of [5, 21, 50, 82, 95, 103, 165, 186, 400]) { at(sec); const r = await kp('ring', { s: a.id }); seen.push(r.phase + r.n); }
+      deps.now = clk0;
+      check('no answer: each ring lasts 20s, three rings a minute apart, then the family is told once', seen.join(' ') === 'ringing1 gap1 gap1 ringing2 ringing2 gap2 ringing3 gave_up3 gave_up3' && sent.filter(x => /didn't pick up any of Kinloop's 3 calls/.test(x)).length === 1);
+      { const p = await kp('session', { parent: 'Margaret', child: 'Emma', family: fam, retryMins: 1 }); await kp('pickup', { s: p.id }); deps.now = () => Date.now() + 60000; const r = await kp('ring', { s: p.id }); deps.now = clk0;
+        check('once she picks up, no ring is counted as missed', r.phase === 'answered'); }
       await kp('turn', { s: a.id, role: 'user', message: 'hello' }); const realNow = deps.now; const b = await kp('session', { parent: 'Margaret', child: 'Emma', family: fam, updateMins: 5, quiet: true, waitReplies: true }); await kp('finish', { s: b.id, transcript: 'Margaret: I need milk and the boiler is banging' });
       let st; for (let i = 0; i < 20; i++) { st = await kp('state', { s: b.id }); if (st.state === 'ready') break; await new Promise(r => setTimeout(r, 30)); }
       await kp('confirm', { s: b.id, task: st.tasks[0].id, name: st.tasks[0].owner }); const early = await kp('state', { s: b.id });
