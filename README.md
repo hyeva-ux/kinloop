@@ -6,6 +6,10 @@ Kinloop rings an older parent every morning, listens to how she is and what she 
 
 Built in a day for the Encode Club Wellness Hackathon, Care track. 4th place.
 
+[![Watch the Kinloop film (75 seconds)](media/kinloop-film-cover.jpg)](media/kinloop-film.mp4)
+
+[Watch the film (75 seconds)](media/kinloop-film.mp4)
+
 ## The loop
 
 1. **The call.** Her phone rings and Kinloop's voice says who is calling. She says "answer" and the call opens. Kinloop knows her week, her tablets and her usual shopping.
@@ -72,4 +76,5 @@ Nothing is written to disk. A check-in lives in memory for at most four hours. N
 - `admin.js`: password-protected tools for the demo.
 - `kin.html`, `kin-call.html`, `kin-family.html`: the three screens.
 - `voice-agent.md`: the ElevenLabs agent's prompt, first message and settings.
+- `media/`: the film and its cover.
 - `eval/`: 30 scripted calls with answers written in advance, and the scorer.
