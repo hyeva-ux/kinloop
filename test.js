@@ -30,6 +30,11 @@ t('kinloop: an agent result is checked against what was asked and cut to a fixed
   const c = K.cleanCheck({ headline: 'Basket ready', lines: ['a', 'b', 'c', 'd', 'e'], matches: false, issue: 'asked for wholemeal, got white', next: 'Pay' }); assert.deepStrictEqual([c.lines.length, c.matches, c.issue], [4, false, 'asked for wholemeal, got white']);
   assert.strictEqual(K.cleanCheck({ matches: true, issue: 'ignored' }).issue, ''); assert.strictEqual(K.cleanCheck(null).matches, true); });
 
+t('kinloop: the button says what the person agrees to, and only her usual shop under the limit is pre-approved', () => { assert.strictEqual(K.actionWords('transport'), 'I\'ll take her'); assert.strictEqual(K.actionWords('nonsense'), 'I\'ve got it');
+  const ok = { matches: true, headline: 'Basket ready, 3 items, £5.80' }; assert.strictEqual(K.priceOf(ok, ''), 5.8); assert.strictEqual(K.priceOf({}, 'Basket total: £12.40'), 12.4);
+  assert.ok(K.preApproved({ kind: 'shopping' }, ok, '', 25)); assert.ok(!K.preApproved({ kind: 'shopping' }, ok, '', 0)); assert.ok(!K.preApproved({ kind: 'shopping' }, Object.assign({}, ok, { matches: false }), '', 25));
+  assert.ok(!K.preApproved({ kind: 'pharmacy' }, ok, '', 25)); assert.ok(!K.preApproved({ kind: 'shopping' }, { matches: true, headline: 'Basket ready, £31.20' }, '', 25)); assert.ok(!K.preApproved({ kind: 'shopping' }, { matches: true, headline: 'Basket ready' }, '', 25)); });
+
 // The server end to end, with the model and Telegram replaced by stand-ins.
 const { server, deps } = require('./server.js');
 const out = [], check = (name, ok) => out.push((ok ? 'ok   ' : 'FAIL ') + 'server: ' + name);

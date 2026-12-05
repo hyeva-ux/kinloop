@@ -38,7 +38,7 @@ h1{font:500 clamp(40px,5.4vw,84px)/1.02 var(--f);letter-spacing:-.035em;margin:2
 /* the words */
 .side{display:flex;flex-direction:column;min-height:0;padding:14px 22px 6px 0}
 .sidehead{display:flex;align-items:baseline;gap:12px}.sidehead .brand{margin-left:auto}
-.facts{display:flex;flex-wrap:wrap;gap:6px 22px;font:400 17px var(--f);color:var(--faint);min-height:26px}.facts span.bad{color:var(--ink)}
+#facts{visibility:hidden}.facts{display:flex;flex-wrap:wrap;gap:6px 22px;font:400 17px var(--f);color:var(--faint);min-height:26px}.facts span.bad{color:var(--ink)}
 .week{display:flex;gap:7px;margin-top:14px;align-items:center}.week i{width:9px;height:9px;border-radius:50%;background:#2E2E33}.week i.w{background:var(--acc)}.week i.n{background:none;box-shadow:inset 0 0 0 1px #2E2E33}.week small{font:400 13px var(--f);color:var(--faint);margin-left:8px}
 .pat{font:500 clamp(22px,2.2vw,32px)/1.12 var(--f);letter-spacing:-.025em;color:var(--acc);margin-top:18px;text-wrap:balance;min-height:1px}.pat+.pat{margin-top:6px;font-size:clamp(17px,1.5vw,21px);font-weight:400}.pat.good{color:var(--ink)}
 .wait{font:300 clamp(24px,2.5vw,36px)/1.15 var(--f);letter-spacing:-.02em;color:var(--faint);margin-top:22px}
@@ -106,6 +106,7 @@ pre{font:400 13px/1.5 var(--f);white-space:pre-wrap;background:#141417;border-ra
   <label>Parent's postcode<input id="fPost" placeholder="E2 8DY" autocomplete="off"></label>
   <label>About her, and her usuals<input id="fUsual" autocomplete="off"></label>
   <label>Daily call time<input id="fTime" type="time" value="10:00"></label>
+  <label>Her usual shopping is pre-approved up to (£)<input id="fShop" type="number" min="0" max="200" value="25"></label>
   <div class="fam"><span class="lab">Family</span><span class="lab">Minutes away</span><span class="lab">Jobs this week</span></div>
   <div id="famRows" style="display:flex;flex-direction:column;gap:8px"></div>
   <p class="lab" id="cfgNote" style="line-height:1.6"></p>
@@ -147,7 +148,7 @@ async function start(sample){$('idleErr').textContent='';family=fam.map(p=>({nam
   if(!family.length||!child){$('idleErr').textContent='Open Setup and add your name first.';return drawer(true)}
   const postcode=Kin.cleanPostcode($('fPost').value);let history=mem.get().filter(x=>x.d<Kin.dayKey(Date.now()));isSample=false;if(!history.length){history=Kin.seedWeek(Date.now());isSample=true}
   try{localStorage.setItem('kinloop.setup',JSON.stringify({parent,child,family,postcode,usuals:$('fUsual').value,time:callTime()}))}catch(e){}
-  try{cfg=await post('config');const r=await post('session',{parent,child,family,history,postcode,usuals:$('fUsual').value,sample:isSample,played:!!sample});sid=r.id;endedAt=0;t0=0;shownTurns=0;built='';frameSeen=0;parentName=parent;drawer(false);
+  try{cfg=await post('config');const r=await post('session',{parent,child,family,history,postcode,usuals:$('fUsual').value,shopLimit:+$('fShop').value||0,sample:isSample,played:!!sample});sid=r.id;endedAt=0;t0=0;shownTurns=0;built='';frameSeen=0;parentName=parent;drawer(false);
     ['caps','shots','facts','seenBox','people','pats','weekBox','meter','sendMsg','heardWait','vtime','summary','voice'].forEach(i=>$(i).textContent='');lastCap='';clearInterval(typing);$('told').hidden=true;$('famqr').hidden=true;$('flag').hidden=true;$('send').hidden=true;$('note').hidden=true;$('noteBox').hidden=true;$('vname').textContent=parent;$('who').textContent=parent.slice(0,1).toUpperCase();picture('','');
     isSampleCall=!!sample;if(sample){stage(true);people([]);picture('/kin/sample.jpg','Sample call');const t=Kin.SAMPLES[sample-1].text.replace(/Margaret/g,parent).replace(/Emma/g,child),lines=t.split('\n').map(l=>({role:/^Kinloop:/.test(l)?'agent':'user',message:l.replace(/^[^:]+:\s*/,'')}));
       t0=Date.now();$('orb').className='dot on';for(let i=0;i<lines.length;i++){caps(lines.slice(0,i+1),parent);post('turn',{s:sid,role:lines[i].role,message:lines[i].message}).catch(()=>{});await new Promise(r=>setTimeout(r,Math.min(3200,900+lines[i].message.length*30)))}
@@ -173,10 +174,10 @@ const initials=n=>n.trim().slice(0,1).toUpperCase();
 function people(tasks){const sig=JSON.stringify(tasks.map(t=>[t.id,t.owner,t.state,t.by,t.agent&&t.agent.state,t.agent&&t.agent.check&&1]));if(sig===built&&$('people').childElementCount)return;const fresh=!built||built==='[]';built=sig;const box=$('people');box.textContent='';
   if(!tasks.length){family.forEach(p=>{const row=el('div','person none'),nm=el('div','nm',p.name);nm.append(el('small',null,p.minutes+' min away'));row.append(el('span','av',initials(p.name)),nm);box.append(row)});return}
   tasks.forEach((t,i)=>{const ok=t.state==='confirmed',row=el('div','person has'),k=el('div','task');if(!fresh)k.style.animation='none';else k.style.animationDelay=(i*.3)+'s';
-    if(ok){row.classList.add('small');k.append(el('b',null,t.what),el('div','act'));k.lastChild.append(el('span','done','✓ '+t.by));row.append(el('span','av',initials(t.owner)),k);box.append(row);return}
+    if(ok){row.classList.add('small');k.append(el('b',null,t.what),el('div','act'));k.lastChild.append(el('span','done',t.auto?'✓ Pre-approved, '+t.by+' checks out':'✓ '+t.by));row.append(el('span','av',initials(t.owner)),k);box.append(row);return}
     const sub=el('span','sub');sub.append(document.createTextNode(t.owner+(t.note?'  ·  ':'')));if(t.note)sub.append(el('i',null,t.note));
     const act=el('div','act');if(ok)act.append(el('span','done','✓ '+t.by+' has it'));
-    else{const y=el('button','pill',t.agent&&t.agent.state==='done'?'Approve':'I\'ve got it');y.onclick=()=>post('confirm',{s:sid,task:t.id,name:t.owner}).then(tick);const n=el('button','quiet',t.state==='chased'?'Passed on once':'Pass it on');n.onclick=()=>{n.disabled=true;post('chase',{s:sid,task:t.id}).then(()=>{built='';tick()}).catch(e=>{$('sendMsg').textContent=e.message})};act.append(y,n)}
+    else{const y=el('button','pill',Kin.actionWords(t.kind));y.onclick=()=>post('confirm',{s:sid,task:t.id,name:t.owner}).then(tick);const n=el('button','quiet',t.state==='chased'?'Passed on once':'Pass it on');n.onclick=()=>{n.disabled=true;post('chase',{s:sid,task:t.id}).then(()=>{built='';tick()}).catch(e=>{$('sendMsg').textContent=e.message})};act.append(y,n)}
     k.append(el('b',null,t.what),act,sub);
     if(t.agent){const a=t.agent,g=el('span','ag');if(a.state==='working'){g.append(el('span','spin'),document.createTextNode(a.label+'…'))}else if(a.state==='queued')g.append(document.createTextNode('Agent waiting its turn'));else if(a.check&&a.check.headline){g.append(el('span','chk'));g.lastChild.append(el('i',null,a.check.matches?'✓':'!'),document.createTextNode(a.check.headline+(a.check.lines.length?' · '+a.check.lines.slice(0,2).join(' · '):'')))}else g.append(el('span','t',(a.answer||'').replace(/\n/g,'  ')));if(a.check&&a.check.issue)k.append(el('span','iss','Check: '+a.check.issue));if(a.url){const w=el('a','quiet',a.state==='working'?'Watch':'How it was found');w.href=a.url;w.target='_blank';w.rel='noopener';g.append(w)}k.append(g)}
     row.append(el('span','av',initials(t.owner)),k);box.append(row)})}

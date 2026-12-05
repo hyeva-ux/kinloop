@@ -103,11 +103,13 @@ setInterval(frame,1100);
 function tell(note){try{conv&&conv.sendContextualUpdate&&conv.sendContextualUpdate(note)}catch(e){}}
 
 // With a voice agent: a real conversation. Without one: Kinloop reads five questions and listens, so the rest of the loop can still be tried.
-async function agentCall(){const {Conversation}=await import('https://cdn.jsdelivr.net/npm/@elevenlabs/client/+esm');
+// Each call gets a number; anything a finished call reports late (its hang-up arriving during the call-back, say) is ignored.
+let callNo=0;
+async function agentCall(){const {Conversation}=await import('https://cdn.jsdelivr.net/npm/@elevenlabs/client/+esm');const my=++callNo,mine=()=>my===callNo;
   conv=await Conversation.startSession({agentId:cfg.agentId,connectionType:'webrtc',dynamicVariables:{parent_name:info.parent,child_name:info.child,last_time:info.last||'Nothing yet.',usuals:info.usuals||'Not known yet.',update:updateText||'none'},
-    onConnect:()=>{if(!waitingVoice){t0=Date.now();clock()}},onDisconnect:()=>{if(waitingVoice)return missed();if(updateMode)return endUpdate();finish()},
-    onMessage:m=>{if(!m||!m.message)return;if(m.source==='user'){if(waitingVoice){if(!/\b(answer|hello|hi|yes|yeah|morning|go on|ok|okay|hiya)\b/i.test(m.message))return;pickUp()}turn('user',m.message);byeAt=0}else if(waitingVoice){$('about').textContent='Say "answer"';return}else{say(m.message);turn('agent',m.message);byeAt=(/\b(good ?bye|bye now|bye)\b[.!\s]*$/i.test(m.message.trim())&&!/\?/.test(m.message.slice(-120)))?Date.now():0;if(byeAt){const at=byeAt;setTimeout(()=>{if(byeAt===at)finish()},25000)}}},
-    onModeChange:x=>{if(byeAt&&x&&x.mode==='listening'){const at=byeAt;setTimeout(()=>{if(byeAt===at)finish()},3500)}},onError:e=>console.log('voice error',e)});
+    onConnect:()=>{if(!mine())return;if(!waitingVoice){t0=Date.now();clock()}},onDisconnect:()=>{if(!mine())return;if(waitingVoice)return missed();if(updateMode)return endUpdate();finish()},
+    onMessage:m=>{if(!mine()||!m||!m.message)return;if(m.source==='user'){if(waitingVoice){if(!/\b(answer|hello|hi|yes|yeah|morning|go on|ok|okay|hiya)\b/i.test(m.message))return;pickUp()}turn('user',m.message);byeAt=0}else if(waitingVoice){$('about').textContent='Say "answer"';return}else{say(m.message);turn('agent',m.message);byeAt=(/\b(good ?bye|bye now|bye)\b[.!\s]*$/i.test(m.message.trim())&&!/\?/.test(m.message.slice(-120)))?Date.now():0;if(byeAt){const at=byeAt;setTimeout(()=>{if(byeAt===at)finish()},25000)}}},
+    onModeChange:x=>{if(mine()&&byeAt&&x&&x.mode==='listening'){const at=byeAt;setTimeout(()=>{if(byeAt===at)finish()},3500)}},onError:e=>console.log('voice error',e)});
   // What the camera shows goes to the agent as background, so it can react to what she is doing.
   look=setInterval(()=>{if(ended)return clearInterval(look);post('look').then(r=>{if(r.sees&&r.sees!==seen){seen=r.sees;tell('The camera currently shows: '+seen+'. Mention it only if it fits naturally. Never comment on how they look.')}}).catch(()=>{})},9000)}
 let byeAt=0,look=null,seen='';
@@ -128,11 +130,11 @@ async function afterCall(){const key=S;for(let i=0;i<720;i++){await sleep(2500);
 let updateMode=false,updateText='',sortedText='';
 const plainUpdate=t=>String(t||'').replace(/^.*?(all sorted|in hand)\.\s*/i,'').trim();
 function showSorted(){$('ring').hidden=true;$('call').hidden=true;$('bye').hidden=false;$('byeHead').textContent='All sorted';$('byeSub').textContent=sortedText.replace(/\.\s+/g,'.\n')}
-async function callBack(said){sortedText=plainUpdate(said);updateText=sortedText;updateMode=true;ended=false;conv=null;
+async function callBack(said){callNo++;sortedText=plainUpdate(said);updateText=sortedText;updateMode=true;ended=false;conv=null;
   if(!cfg.agentId||!unlocked){showSorted();try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}return}
   await sleep(2500);$('bye').hidden=true;$('call').hidden=true;$('ring').hidden=false;$('answer').hidden=false;$('answer').disabled=false;$('hello').textContent='Calling back with an update';document.querySelector('.face').style.opacity=1;
   post('callback',{phase:'ringing'}).catch(()=>{});autoAnswer()}
-let updateEnded=false;function endUpdate(){if(updateEnded)return;updateEnded=true;clearTimeout(voiceTimer);waitingVoice=false;try{conv&&conv.endSession()}catch(e){}showSorted();post('callback',{phase:'done'}).catch(()=>{})}
+let updateEnded=false;function endUpdate(){if(updateEnded)return;updateEnded=true;ringCycle(false);clearTimeout(voiceTimer);waitingVoice=false;try{conv&&conv.endSession()}catch(e){}showSorted();post('callback',{phase:'done'}).catch(()=>{})}
 // Answering by voice. The Kinloop agent itself rings out "Margaret, it's Kinloop calling" and listens; the call screen and camera open only when she answers.
 let waitingVoice=false,voiceTimer=null;
 async function pickUp(){if(updateMode){waitingVoice=false;clearTimeout(voiceTimer);ringCycle(false);showSorted();$('byeHead').textContent='Kinloop';post('callback',{phase:'talking'}).catch(()=>{});return}waitingVoice=false;clearTimeout(voiceTimer);ringCycle(false);$('answer').disabled=true;$('ring').hidden=true;$('call').hidden=false;t0=Date.now();clock();try{await camera()}catch(e){}}
