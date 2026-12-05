@@ -24,19 +24,23 @@ module.exports = function (deps, askModel) {
   // The family group. One note when the jobs are given out, one message to the right person when their agent has finished, and one when Margaret has been told.
   const short = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1).replace(/[\s,]+\S*$/, '') + '…' : t; };
   const keyboard = s => ({ inline_keyboard: s.tasks.map(t => [{ text: t.state === 'confirmed' ? '✅ ' + (t.by || t.owner) + ': ' + short(t.what, 30) : t.owner + ' · ' + K.actionWords(t.kind) + ': ' + short(t.what, 26), callback_data: 'c:' + s.id + ':' + t.id }]) });
+  // Buttons on the second message: one row per job that needs a person, so they take it from their phone; once taken it shows who.
+  const personTasks = s => (s.tasks || []).filter(t => !t.ordered && !(t.kind === 'shopping' && t.auto));
+  const keyboard2 = s => ({ inline_keyboard: personTasks(s).map(t => t.state === 'confirmed' ? [{ text: '✅ ' + (t.by || t.owner) + ': ' + K.actionWords(t.kind).replace(/^I'll /, 'will '), callback_data: 'c:' + s.id + ':' + t.id }]
+    : [{ text: K.actionWords(t.kind) + ' (' + t.owner + ')', callback_data: 'c:' + s.id + ':' + t.id }, { text: 'Pass it on', callback_data: 'p:' + s.id + ':' + t.id }]) });
   const taskButtons = (s, t) => ({ inline_keyboard: [[{ text: K.actionWords(t.kind), callback_data: 'c:' + s.id + ':' + t.id }, { text: 'Pass it on', callback_data: 'p:' + s.id + ':' + t.id }]] });
   const groupOn = () => !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID);
   function tg(s, text, markup) { if (!groupOn() || s.quiet) return Promise.resolve(null); return telegram('sendMessage', Object.assign({ chat_id: env().TELEGRAM_CHAT_ID, text }, markup ? { reply_markup: markup } : {})).catch(e => { console.log('Group message not sent', e.message); return null; }); }
-  async function sendNote(s) { if (s.sent || !groupOn() || s.quiet) return; s.sent = true; const m = await tg(s, K.digest(s.parent, s.checkin, s.tasks, now())); s.msg = m && m.message_id; if (m) s.log.push({ at: now(), text: 'Note sent to the family group' }); maybeUpdate(s); closeLoop(s); }
+  async function sendNote(s) { if (s.sent || !groupOn() || s.quiet) return; s.sent = true; const m = await tg(s, K.digest(s.parent, s.checkin, s.tasks, now())); if (m) s.log.push({ at: now(), text: 'Note sent to the family group' }); maybeUpdate(s); closeLoop(s); }
   // The second and last message: sent once every agent is back (or when the call-back is about to ring anyway).
   function maybeUpdate(s, force) { if (s.updateSent || !s.sent || s.quiet || !groupOn() || !s.tasks || !s.tasks.length) return;
     const pending = s.tasks.some(t => t.agent && (t.agent.state === 'working' || t.agent.state === 'queued' || (t.agent.state === 'done' && !t.agent.check))); if (pending && !force) return;
-    s.updateSent = true; tg(s, K.familyUpdate(s.parent, s.tasks, { now: now(), limit: s.shopLimit, store: 'Ocado', priceOf: t => t.agent && t.agent.check ? K.priceOf(t.agent.check, t.agent.raw) : 0, supply: K.supply(s.checkin, s.readAt || now()) })).then(m => { if (m) s.log.push({ at: now(), text: 'Update sent to the family group' }); }); }
+    s.updateSent = true; tg(s, K.familyUpdate(s.parent, s.tasks, { now: now(), limit: s.shopLimit, store: 'Ocado', priceOf: t => t.agent && t.agent.check ? K.priceOf(t.agent.check, t.agent.raw) : 0, supply: K.supply(s.checkin, s.readAt || now()) }), personTasks(s).length ? keyboard2(s) : null).then(m => { if (m) { s.msg = m.message_id; s.log.push({ at: now(), text: 'Update sent to the family group' }); } }); }
   function agentNote(s, t) { const a = t.agent, c = a.check || {}, lines = (c.lines || []).map(l => '• ' + l).join('\n');
     if (t.kind === 'pharmacy') return tg(s, K.pharmacyNote(s.parent, t.owner, t, c, K.supply(s.checkin, s.readAt || now())), taskButtons(s, t));
     if (t.auto) return tg(s, '🛒 ' + t.owner + ', ' + s.parent + '\'s usual shop is ' + (a.signedIn ? 'in her Ocado trolley' : 'ready') + ' and pre-approved (under £' + s.shopLimit + ').\n' + lines + (a.signedIn ? '\nCheck out in the Ocado app when you can.' : '\nCheck out on Ocado when you can.'));
     return tg(s, '🔎 ' + t.owner + ', for ' + s.parent + ': ' + t.what + '\n\n' + (c.headline || 'The agent has finished') + (lines ? '\n' + lines : '') + (c.issue ? '\n⚠️ Check: ' + c.issue : '') + (c.next ? '\nNext: ' + c.next : ''), taskButtons(s, t)); }
-  const refreshNote = s => { if (s.msg && groupOn()) telegram('editMessageReplyMarkup', { chat_id: env().TELEGRAM_CHAT_ID, message_id: s.msg, reply_markup: keyboard(s) }).catch(() => {}); };
+  const refreshNote = s => { if (s.msg && groupOn()) telegram('editMessageReplyMarkup', { chat_id: env().TELEGRAM_CHAT_ID, message_id: s.msg, reply_markup: keyboard2(s) }).catch(() => {}); };
 
   // Reads the call and anything held up to the camera, then decides who does what.
   async function process(s) {
@@ -182,22 +186,32 @@ module.exports = function (deps, askModel) {
       const text = K.chase(s.parent, t); t.owner = t.next; t.state = 'chased'; if (env().TELEGRAM_CHAT_ID && env().TELEGRAM_BOT_TOKEN) { await telegram('sendMessage', { chat_id: env().TELEGRAM_CHAT_ID, text }); if (s.msg) telegram('editMessageReplyMarkup', { chat_id: env().TELEGRAM_CHAT_ID, message_id: s.msg, reply_markup: keyboard(s) }).catch(() => {}); }
       s.log.push({ at: now(), text: 'Passed to ' + t.owner + ': ' + t.what }); return view(s); } };
 
+  // A family member's question, answered from today's call only.
+  let botName = ''; const latest = () => [...sessions.values()].filter(x => x.checkin && !x.quiet).sort((a, b) => (b.readAt || 0) - (a.readAt || 0))[0];
+  async function answerFamily(msg) { const s = latest(), who = String((msg.from && msg.from.first_name) || 'someone').slice(0, 24);
+    const facts = s ? K.familyFacts(s.parent, s.checkin, s.tasks, { now: now(), story: K.story(s.parent, s.checkin, s.tasks, { now: now() }), supply: K.supply(s.checkin, s.readAt || now()), told: s.told, callback: s.callback, at: s.readAt }) : 'There has been no call yet today.';
+    const v = await askModel(K.askPrompt(facts, who, msg.text), 250).catch(() => null), reply = String(v && v.reply || '').slice(0, 600) || 'Sorry, I couldn\'t work that out just now.';
+    await telegram('sendMessage', { chat_id: msg.chat.id, text: reply, reply_to_message_id: msg.message_id }); }
   // Telegram calls this when someone types in the group or taps a task button.
   async function webhook(req, body) {
     if (req.headers['x-telegram-bot-api-secret-token'] !== tgSecret()) throw fail(403, 'Not allowed.');
     const msg = body.message, cb = body.callback_query;
+    // The family can ask Kinloop about today: reply to one of its messages, mention it, or start with "Kinloop".
+    if (msg && msg.chat && msg.text && !/^\/start/.test(msg.text) && !(msg.from && msg.from.is_bot) && String(msg.chat.id) === String(env().TELEGRAM_CHAT_ID)) {
+      const asked = (msg.reply_to_message && msg.reply_to_message.from && msg.reply_to_message.from.is_bot) || /\bkinloop\b|^\/ask\b/i.test(msg.text) || (botName && msg.text.includes('@' + botName));
+      if (asked) { try { limit('tg' + msg.chat.id, 'ask', 40); await answerFamily(msg); } catch (e) { console.log('Family question not answered', e.message); } } return { ok: true }; }
     if (msg && msg.chat && /^\/start/.test(msg.text || '')) await telegram('sendMessage', { chat_id: msg.chat.id, text: 'Kinloop is in this group.\n\nGroup ID: ' + msg.chat.id + '\n\nAdd it in Render as TELEGRAM_CHAT_ID, then save and deploy.' }).catch(() => {});
     if (cb && cb.data) { const parts = String(cb.data).split(':'), act = parts.length === 3 ? parts[0] : 'c', sid = parts[parts.length - 2], tid = parts[parts.length - 1], s = sessions.get(sid), t = s && (s.tasks || []).find(x => x.id === tid), tapper = String((cb.from && cb.from.first_name) || '').slice(0, 24), who = t ? ((s.family.find(p => p.name.toLowerCase() === tapper.toLowerCase()) || {}).name || t.owner) : tapper;
       if (t && act === 'p' && t.state !== 'confirmed') { const text = K.chase(s.parent, t); t.owner = t.next; t.state = 'chased'; s.log.push({ at: now(), text: 'Passed to ' + t.owner + ': ' + t.what }); refreshNote(s); telegram('sendMessage', { chat_id: cb.message.chat.id, text, reply_markup: taskButtons(s, t) }).catch(() => {}); telegram('answerCallbackQuery', { callback_query_id: cb.id, text: 'Passed to ' + t.owner }).catch(() => {}); return { ok: true }; }
       if (t && t.state !== 'confirmed') { t.state = 'confirmed'; t.by = who; t.at = now(); s.log.push({ at: now(), text: who + ' confirmed: ' + t.what }); closeLoop(s); refreshNote(s);
         if (cb.message.message_id !== s.msg) telegram('editMessageReplyMarkup', { chat_id: cb.message.chat.id, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [[{ text: '✅ ' + who + ': ' + K.actionWords(t.kind), callback_data: 'x' }]] } }).catch(() => {});
-        telegram('sendMessage', { chat_id: cb.message.chat.id, text: '✅ ' + who + ': ' + K.actionWords(t.kind).replace(/^I\'ll /, 'will ').replace(/^Order it$/, 'is ordering') + ' — ' + t.what }).catch(() => {}); }
+      }
       telegram('answerCallbackQuery', { callback_query_id: cb.id, text: t ? 'Yours. Thank you.' : 'That check-in has expired.' }).catch(() => {}); }
     return { ok: true };
   }
   // Tells Telegram where to send group activity. Runs once at start-up when the bot token and public address are known.
   async function connectTelegram() { const base = env().RENDER_EXTERNAL_URL; if (!env().TELEGRAM_BOT_TOKEN || !base) return false;
-    try { await telegram('setWebhook', { url: base.replace(/\/$/, '') + '/api/kin/telegram', secret_token: tgSecret(), allowed_updates: ['message', 'callback_query'] }); console.log('Telegram connected'); return true; } catch (e) { console.log('Telegram not connected', e.message); return false; } }
+    try { telegram('getMe', {}).then(r => { botName = String(r && r.username || ''); }).catch(() => {}); await telegram('setWebhook', { url: base.replace(/\/$/, '') + '/api/kin/telegram', secret_token: tgSecret(), allowed_updates: ['message', 'callback_query'] }); console.log('Telegram connected'); return true; } catch (e) { console.log('Telegram not connected', e.message); return false; } }
 
   const page = (res, file, type) => { res.writeHead(200, { 'Content-Type': type || 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(fs.readFileSync(path.join(__dirname, file))); };
   // Returns true when the request was one of Kinloop's.

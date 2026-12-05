@@ -16,6 +16,11 @@ module.exports = function (deps) {
   const audio = async res => ({ mp3: Buffer.from(await res.arrayBuffer()).toString('base64') });
   const routes = {
     // The voice the Kinloop agent speaks with.
+    // The last few voice calls and one call's transcript with timings, to find where a call lagged or cut out.
+    econvs: async b => { const j = await (await eleven('/v1/convai/conversations?page_size=' + Math.min(20, +b.size || 6) + '&agent_id=' + id(env().ELEVENLABS_AGENT_ID))).json();
+      return { items: (j.conversations || []).map(c => ({ id: c.conversation_id, start: c.start_time_unix_secs, secs: c.call_duration_secs, status: c.status, msgs: c.message_count })) }; },
+    econv: async b => { const j = await (await eleven('/v1/convai/conversations/' + id(b.id))).json();
+      return { status: j.status, metadata: j.metadata || null, analysis: j.analysis ? { summary: j.analysis.transcript_summary } : null, transcript: (j.transcript || []).map(t => ({ role: t.role, at: t.time_in_call_secs, text: t.message, interrupted: t.interrupted || false, metrics: t.conversation_turn_metrics || null })) }; },
     agentvoice: async () => { const a = await (await eleven('/v1/convai/agents/' + id(env().ELEVENLABS_AGENT_ID))).json(); const tts = (a.conversation_config || {}).tts || {}; return { voice_id: tts.voice_id || '', model_id: tts.model_id || '' }; },
     // Voices to choose a narrator and Margaret from: the account's own, and the shared library filtered by words.
     voices: async b => { const mine = await (await eleven('/v1/voices')).json(); const q = new URLSearchParams({ page_size: '30', search: String(b.search || '').slice(0, 60) }); if (b.gender) q.set('gender', String(b.gender).slice(0, 10)); if (b.age) q.set('age', String(b.age).slice(0, 12)); if (b.accent) q.set('accent', String(b.accent).slice(0, 20));
