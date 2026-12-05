@@ -44,6 +44,11 @@ t('kinloop: she is told what is done and what is still open, and the family hear
   assert.strictEqual(K.supply({ left: 3, perDay: null }, sat), ''); assert.strictEqual(K.supply({ left: 1, perDay: 2, meds: 'taken' }, sat), 'She has 1 left, two a day: she needs more by tomorrow.'); assert.strictEqual(K.cleanCheckin({ meds_left: '3', per_day: 1.5 }, '').perDay, null);
   const p = K.pharmacyNote('Margaret', 'Emma', {}, { item: 'Propranolol 40mg', place: 'Boots, 210 Roman Road', hours: '9:00-18:00' }, K.supply({ left: 3, perDay: 1, meds: 'taken' }, sat)); assert.ok(/enough until Tuesday/.test(p)); assert.ok(/Emma, Margaret's running low on Propranolol 40mg/.test(p) && /Her pharmacy: Boots, 210 Roman Road, open 9:00-18:00/.test(p)); });
 
+t('kinloop: signed in, the shop agent fills her own trolley and is told never to check out; signed out, nothing changes', () => {
+  const t = { what: 'Buy milk', kind: 'shopping' }, a = K.agentBrief(t, 'E2 8DY', { signedIn: true }), b = K.agentBrief(t, 'E2 8DY', {});
+  assert.ok(a.signedIn && /trolley/.test(a.text) && /Never press Checkout, Place order, Pay, Book or Reserve/.test(a.text) && !/do not sign in/i.test(a.text));
+  assert.ok(!b.signedIn && /Never sign in/.test(b.text)); assert.ok(!K.agentBrief({ what: 'x', kind: 'pharmacy' }, 'E2 8DY', { signedIn: true }).signedIn); });
+
 // The server end to end, with the model and Telegram replaced by stand-ins.
 const { server, deps } = require('./server.js');
 const out = [], check = (name, ok) => out.push((ok ? 'ok   ' : 'FAIL ') + 'server: ' + name);
