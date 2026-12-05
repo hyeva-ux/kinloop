@@ -31,12 +31,14 @@ async function askModel(content, maxTokens) {
 }
 const send = (res, status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const kin = require('./kin-server.js')(deps, (content, maxTokens) => askModel(content, maxTokens));
+const admin = require('./admin.js')(deps);
 
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
   try {
     if (req.method === 'GET' && url === '/') { res.writeHead(302, { Location: '/kin' }); return res.end(); }
     if (req.method === 'GET' && url === '/health') return send(res, 200, { ok: true });
+    if (url.startsWith('/api/admin/')) { if (await admin.handle(req, res, url, readBody, send)) return; }
     if (url === '/kin' || url === '/kin.js' || url.startsWith('/kin/') || url.startsWith('/api/kin/')) { if (await kin.handle(req, res, url, readBody, send)) return; }
     send(res, 404, { error: 'Not found' });
   } catch (e) { console.log('Request failed', url, e.message); if (!res.headersSent) send(res, 500, { error: 'Something went wrong.' }); }
