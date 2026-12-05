@@ -28,6 +28,7 @@ p{margin:0}button{font:inherit;color:inherit;border:none;background:none;cursor:
 /* on the call */
 #call{position:relative;background:#000}
 #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#video.mirror{transform:scaleX(-1)}
+#count{position:absolute;inset:0;z-index:3;display:grid;place-items:center;font:700 160px var(--f);color:#fff;text-shadow:0 4px 40px #000a;pointer-events:none}#count small{display:block;font:500 20px var(--f);text-align:center;margin-top:-10px}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
 .top{position:absolute;inset:0 0 auto 0;padding:max(20px,env(safe-area-inset-top)) 20px 60px;background:linear-gradient(#000a,#0000);text-align:center}
 .top b{display:block;font:600 24px var(--f);letter-spacing:-.02em}.top span{display:block;font:500 17px var(--f);color:#fffd;font-variant-numeric:tabular-nums;margin-top:2px}
@@ -63,7 +64,7 @@ input{font:400 17px var(--f);padding:14px 18px;border-radius:99px;border:none;ba
   </section>
 
   <section id="call" hidden>
-    <video id="video" playsinline muted class="mirror"></video><div id="flash"></div>
+    <video id="video" playsinline muted class="mirror"></video><div id="flash"></div><div id="count" hidden></div>
     <div class="top"><b>Kinloop</b><span id="tag">Connecting…</span></div>
     <div class="bottom">
       <div id="says" aria-live="polite"></div>
@@ -97,7 +98,7 @@ function snap(kind){const v=$('video');if(!v.videoWidth)return say('The camera i
   const x=c.getContext('2d');if(kind==='wave'&&facing==='user'){x.translate(c.width,0);x.scale(-1,1)}x.drawImage(v,0,0,c.width,c.height);
   $('flash').style.opacity=.9;setTimeout(()=>$('flash').style.opacity=0,120);
   post('photo',{image:c.toDataURL('image/jpeg',.8),kind}).then(r=>{$('tag').textContent=kind==='wave'?'Wave sent':'Got it';if(kind==='wave'){tell('The person just pressed the wave button; a photo of them waving will go to their family. Thank them warmly in a few words.');return setTimeout(clock,2500)}
-    tell('The person is holding something up to the camera. Say you are just having a look, in a few words, and wait.');post('shown',{p:r.id}).then(x=>{tell(x.title?'What they are holding up is: '+x.title+(x.details?'. '+x.details:'')+'. Tell them what it is in a few plain words, then carry on. Do not say what any medicine is for.':'The picture was not clear enough to read. Ask them to hold it a little closer and press Show again.');setTimeout(clock,2500)}).catch(()=>{})}).catch(e=>say(e.message))}
+    tell('The person is holding something up to the camera. Say you are just having a look, in a few words, and wait.');post('shown',{p:r.id}).then(x=>{tell(x.title?'What they are holding up is: '+x.title+(x.details?'. '+x.details:'')+'. Tell them what it is in a few plain words, then carry on. Do not say what any medicine is for.':'The picture was not clear enough to read. Ask them to hold it a little closer and say when it is ready; another picture will be taken.');setTimeout(clock,2500)}).catch(()=>{})}).catch(e=>say(e.message))}
 // The family's screen shows the call: a small picture goes up about once a second while the call is on. Only the latest one is held, in memory, and it goes when the check-in expires.
 function frame(){const v=$('video');if(ended||!t0||!v.videoWidth)return;const k=360/Math.max(v.videoWidth,v.videoHeight),c=document.createElement('canvas');c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);const x=c.getContext('2d');if(facing==='user'){x.translate(c.width,0);x.scale(-1,1)}x.drawImage(v,0,0,c.width,c.height);post('frame',{image:c.toDataURL('image/jpeg',.6)}).catch(()=>{})}
 setInterval(frame,1100);
@@ -109,11 +110,18 @@ let callNo=0;
 async function agentCall(){const {Conversation}=await import('https://cdn.jsdelivr.net/npm/@elevenlabs/client/+esm');const my=++callNo,mine=()=>my===callNo;
   conv=await Conversation.startSession({agentId:cfg.agentId,connectionType:'webrtc',dynamicVariables:{parent_name:info.parent,child_name:info.child,last_time:info.last||'Nothing yet.',usuals:info.usuals||'Not known yet.',update:updateText||'none'},
     onConnect:()=>{if(!mine())return;if(!waitingVoice){t0=Date.now();clock()}},onDisconnect:()=>{if(!mine())return;if(waitingVoice)return missed();if(updateMode)return endUpdate();finish()},
-    onMessage:m=>{if(!mine()||!m||!m.message)return;if(m.source==='user'){if(waitingVoice){if(!/\b(answer|hello|hi|yes|yeah|morning|go on|ok|okay|hiya)\b/i.test(m.message))return;pickUp()}turn('user',m.message);byeAt=0}else if(waitingVoice){$('about').textContent='Say "answer"';return}else{say(m.message);turn('agent',m.message);byeAt=(/\b(good ?bye|bye now|bye)\b[.!\s]*$/i.test(m.message.trim())&&!/\?/.test(m.message.slice(-120)))?Date.now():0;if(byeAt){const at=byeAt;setTimeout(()=>{if(byeAt===at)finish()},25000)}}},
+    onMessage:m=>{if(!mine()||!m||!m.message)return;if(!waitingVoice&&!updateMode&&wantsToShow(m))autoShow();if(m.source==='user'){if(waitingVoice){if(!/\b(answer|hello|hi|yes|yeah|morning|go on|ok|okay|hiya)\b/i.test(m.message))return;pickUp()}turn('user',m.message);byeAt=0}else if(waitingVoice){$('about').textContent='Say "answer"';return}else{say(m.message);turn('agent',m.message);byeAt=(/\b(good ?bye|bye now|bye)\b[.!\s]*$/i.test(m.message.trim())&&!/\?/.test(m.message.slice(-120)))?Date.now():0;if(byeAt){const at=byeAt;setTimeout(()=>{if(byeAt===at)finish()},25000)}}},
     onModeChange:x=>{if(mine()&&byeAt&&x&&x.mode==='listening'){const at=byeAt;setTimeout(()=>{if(byeAt===at)finish()},3500)}},onError:e=>console.log('voice error',e)});
   // What the camera shows goes to the agent as background, so it can react to what she is doing.
   look=setInterval(()=>{if(ended)return clearInterval(look);post('look').then(r=>{if(r.sees&&r.sees!==seen){seen=r.sees;tell('The camera currently shows: '+seen+'. Mention it only if it fits naturally. Never comment on how they look.')}}).catch(()=>{})},9000)}
 let byeAt=0,look=null,seen='';
+// Spotting a "show" moment: she offers to show something, or Kinloop asks her to hold it up.
+const SHOW_HER=/\b(show you|let me show|hold (it|this|them) up|look at (this|it|these)|can you read|read (this|it|the box|the label)|i'?ll show)\b/i, SHOW_US=/\b(hold it up|hold (it|them) (up )?to the camera|show me (the|it)|let me (have a )?look|i'?ll read it)\b/i;
+const wantsToShow=m=>m.source==='user'?SHOW_HER.test(m.message):SHOW_US.test(m.message);
+let showAt=0;async function autoShow(){if(Date.now()-showAt<8000||ended)return;showAt=Date.now();const c=$('count');
+  tell('They are holding something up to the camera. A picture will be taken in three seconds. Ask them to hold it still, close to the camera, in a few words.');
+  for(const n of [3,2,1]){c.textContent='';c.append(document.createTextNode(n));const sm=document.createElement('small');sm.textContent='Hold it up to the camera';c.append(sm);c.hidden=false;await sleep(1000)}
+  c.hidden=true;snap('show')}
 const QUESTIONS=['Morning {p}, it\'s Kinloop, your AI helper. How did you sleep?','Have you had something to eat this morning?','Have you taken your tablets today? And have you got plenty left?','How are you feeling in yourself today?','Is there anything you need? Shopping, a prescription, something fixed, a lift? If there\'s a letter or a tablet box, hold it up and press Show.'];
 function speak(t){return new Promise(res=>{let d=false;const end=()=>{if(!d){d=true;res()}};try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=.95;u.onend=end;u.onerror=end;speechSynthesis.speak(u);setTimeout(end,Math.max(2500,t.length*85))}catch(e){setTimeout(end,1500)}})}
 function listen(ms){return new Promise(res=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition,box=$('answerBox');let done=false,rec=null;const end=v=>{if(done)return;done=true;try{rec&&rec.stop()}catch(e){}box.onkeydown=null;res((v||'').trim())};
