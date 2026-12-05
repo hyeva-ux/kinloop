@@ -48,6 +48,9 @@ h1{font:500 clamp(40px,5.4vw,84px)/1.02 var(--f);letter-spacing:-.035em;margin:2
 .wait{font:300 clamp(24px,2.5vw,36px)/1.15 var(--f);letter-spacing:-.02em;color:var(--faint);margin-top:22px}
 .alert{margin-top:18px;background:var(--red);color:#000;border-radius:18px;padding:14px 18px;font:600 18px/1.3 var(--f)}
 .sum{font:400 clamp(17px,1.45vw,21px)/1.4 var(--f);color:#D6D6DB;margin:18px 0 0;text-wrap:pretty;max-width:34em}
+.notes{margin-top:26px}.notes .nhead{display:flex;align-items:center;gap:10px;font:500 15px var(--f);color:var(--soft);margin-bottom:18px}.notes .nhead .dot{position:static;background:#B9A2FF;box-shadow:0 0 0 4px #B9A2FF33}
+.notes .n{font:500 clamp(20px,1.8vw,28px)/1.3 var(--f);letter-spacing:-.015em;padding:14px 0;border-top:1px solid #1E1D24;animation:nin .5s ease both}.notes .n.todo{color:#B9A2FF}.notes .n.todo::after{content:'\2192  Kinloop will sort it';padding-left:12px;font:400 15px var(--f);color:#8C7CC4}
+@keyframes nin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.notes .n{animation:none}}
 .people{margin-top:16px;display:flex;flex-direction:column;overflow:auto;flex:1;min-height:0}
 .person.small{padding:7px 0}.person.small .av{width:26px;height:26px;font-size:12px!important}.person.small .task{padding:2px 0}.person.small .task b{font-size:15px;font-weight:400;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .told{border-top:1px solid var(--line);padding:14px 0 12px;font:500 clamp(17px,1.5vw,22px)/1.3 var(--f);letter-spacing:-.015em;color:var(--acc);animation:in .8s both}.told small{display:block;font:400 13px var(--f);color:var(--faint);letter-spacing:0;margin-bottom:4px}
@@ -97,6 +100,7 @@ pre{font:400 13px/1.5 var(--f);white-space:pre-wrap;background:#141417;border-ra
     <p class="voice" id="voice"></p>
     <div id="pats"></div>
     <div id="seenBox" class="facts" style="margin-top:14px;min-height:0"></div>
+    <div class="notes" id="notes" hidden><div class="nhead"><i class="dot on"></i>Kinloop is listening</div><div id="nlist"></div></div>
     <div class="people" id="people"></div>
     <div class="told" id="told" hidden></div>
     <div class="foot"><span class="meter" id="meter"></span><span class="quiet" id="sendMsg"></span>
@@ -156,7 +160,7 @@ async function start(sample){$('idleErr').textContent='';family=fam.map(p=>({nam
   const postcode=Kin.cleanPostcode($('fPost').value);let history=mem.get().filter(x=>x.d<Kin.dayKey(Date.now()));isSample=false;if(!history.length){history=Kin.seedWeek(Date.now());isSample=true}
   try{localStorage.setItem('kinloop.setup',JSON.stringify({parent,child,family,postcode,usuals:$('fUsual').value,time:callTime()}))}catch(e){}
   try{cfg=await post('config');const r=await post('session',{parent,child,family,history,postcode,usuals:$('fUsual').value,shopLimit:+$('fShop').value||0,signedIn:$('fSigned').checked,updateMins:+$('fUpdate').value||30,retryMins:+$('fRetry').value||10,waitReplies:$('fWait').checked,sample:isSample,played:!!sample});resumed=false;sid=r.id;try{localStorage.setItem('kinloop.sid',sid)}catch(e){}endedAt=0;t0=0;shownTurns=0;built='';frameSeen=0;parentName=parent;drawer(false);
-    ['caps','shots','facts','seenBox','people','pats','weekBox','meter','sendMsg','heardWait','vtime','summary','voice'].forEach(i=>$(i).textContent='');lastCap='';clearInterval(typing);$('told').hidden=true;$('famqr').hidden=true;$('flag').hidden=true;$('send').hidden=true;$('note').hidden=true;$('noteBox').hidden=true;$('vname').textContent=parent;$('who').textContent=parent.slice(0,1).toUpperCase();picture('','');
+    ['caps','shots','facts','seenBox','people','pats','weekBox','meter','sendMsg','heardWait','vtime','summary','voice'].forEach(i=>$(i).textContent='');notesSig='';$('nlist').textContent='';$('notes').hidden=true;lastCap='';clearInterval(typing);$('told').hidden=true;$('famqr').hidden=true;$('flag').hidden=true;$('send').hidden=true;$('note').hidden=true;$('noteBox').hidden=true;$('vname').textContent=parent;$('who').textContent=parent.slice(0,1).toUpperCase();picture('','');
     isSampleCall=!!sample;if(sample){stage(true);people([]);picture('/kin/sample.jpg','Sample call');const t=Kin.SAMPLES[sample-1].text.replace(/Margaret/g,parent).replace(/Emma/g,child),lines=t.split('\n').map(l=>({role:/^Kinloop:/.test(l)?'agent':'user',message:l.replace(/^[^:]+:\s*/,'')}));
       t0=Date.now();$('orb').className='dot on';for(let i=0;i<lines.length;i++){caps(lines.slice(0,i+1),parent);post('turn',{s:sid,role:lines[i].role,message:lines[i].message}).catch(()=>{});await new Promise(r=>setTimeout(r,Math.min(3200,900+lines[i].message.length*30)))}
       shownTurns=1e9;await post('finish',{s:sid,transcript:t});endedAt=Date.now()}
@@ -181,7 +185,7 @@ function shots(v){const box=$('shots'),shown=v.photos.filter(p=>p.kind==='show')
 // ---------- the family ----------
 const initials=n=>n.trim().slice(0,1).toUpperCase();
 function people(tasks){const sig=JSON.stringify(tasks.map(t=>[t.id,t.owner,t.state,t.by,t.agent&&t.agent.state,t.agent&&t.agent.check&&1]));if(sig===built&&$('people').childElementCount)return;const fresh=!built||built==='[]';built=sig;const box=$('people');box.textContent='';
-  if(!tasks.length){family.forEach(p=>{const row=el('div','person none'),nm=el('div','nm',p.name);nm.append(el('small',null,p.minutes+' min away'));row.append(el('span','av',initials(p.name)),nm);box.append(row)});return}
+  if(!tasks.length)return;
   tasks.forEach((t,i)=>{const ok=t.state==='confirmed',row=el('div','person has'),k=el('div','task');if(!fresh)k.style.animation='none';else k.style.animationDelay=(i*.3)+'s';
     if(ok){row.classList.add('small');k.append(el('b',null,t.what),el('div','act'));k.lastChild.append(el('span','done',t.auto?'✓ Pre-approved, '+t.by+' checks out':'✓ '+t.by));row.append(el('span','av',initials(t.owner)),k);box.append(row);return}
     const sub=el('span','sub');sub.append(document.createTextNode(t.owner+(t.note?'  ·  ':'')));if(t.note)sub.append(el('i',null,t.note));
@@ -193,6 +197,9 @@ function people(tasks){const sig=JSON.stringify(tasks.map(t=>[t.id,t.owner,t.sta
 function weekStrip(v){const box=$('weekBox');if(box.childElementCount||!v.week.length)return;if(v.week.filter(d=>d.called).length<2)return;const g=el('div','week');
   v.week.forEach(d=>{const bad=d.ate==='no'||d.sleep==='poor'||d.meds==='missed'||(d.mood!=null&&d.mood<=2);g.append(el('i',!d.called?'n':bad?'w':''))});g.append(el('small',null,v.sample?'Last seven mornings, sample week':'Last seven mornings'));box.append(g);
   v.patterns.filter(p=>p.key!=='open').slice(0,2).forEach(p=>$('pats').append(el('div','pat'+(p.good?' good':''),p.text)))}
+// Live notes while she talks; they give way to the summary and the jobs once the call has been read.
+let notesSig='';function notes(v){const box=$('notes'),on=(v.state==='live'||v.state==='processing')&&!isSampleCall;box.hidden=!on;if(!on)return;const list=v.notes||[],sig=JSON.stringify(list);if(sig===notesSig)return;
+  const old=notesSig?JSON.parse(notesSig):[];notesSig=sig;const nl=$('nlist');nl.textContent='';list.forEach((n,i)=>{const d=el('div','n'+(n.todo?' todo':''),n.text);if(old[i]&&old[i].text===n.text)d.style.animation='none';nl.append(d)})}
 // ---------- the loop ----------
 async function tick(){if(!sid)return;let v;try{v=await post('state',{s:sid})}catch(e){clearInterval(poll);stage(false);$('idleErr').textContent=e.message;return}
   if(v.state==='waiting')return;
@@ -200,7 +207,7 @@ async function tick(){if(!sid)return;let v;try{v=await post('state',{s:sid})}cat
   if(!t0)t0=Date.now();
   if(v.sees&&v.state==='live'){$('vtag').hidden=false;$('vtag').textContent='Sees: '+v.sees}else if(v.state!=='live'&&!isSampleCall)$('vtag').hidden=true;
   if(v.frame&&v.frame!==frameSeen){frameSeen=v.frame;picture('/api/kin/frame?s='+sid+'&n='+v.frame,'')}
-  if(v.turns.length&&v.turns.length>shownTurns){shownTurns=v.turns.length;caps(v.turns,v.parent)}shots(v);
+  if(v.turns.length&&v.turns.length>shownTurns){shownTurns=v.turns.length;caps(v.turns,v.parent)}shots(v);notes(v);
   if(v.state==='live')$('orb').className='dot on';
   if(v.state==='processing'||v.state==='ready'||v.state==='failed'){$('orb').className='dot';if(!endedAt)endedAt=Date.now()}
   if(v.state==='processing')$('heardWait').textContent='Reading the call'+(v.photos.some(p=>p.kind==='show')?' and what she showed…':'…');
