@@ -124,11 +124,11 @@ let sid='',cfg={},poll=null,endedAt=0,shownTurns=0,built='',family=[];
 
 // ---------- setup, kept out of sight ----------
 const saved=(()=>{try{return JSON.parse(localStorage.getItem('kinloop.setup'))||{}}catch(e){return {}}})();
-if(saved.parent==='Mum')saved.parent='Margaret';if(saved.family&&saved.family.map(p=>p.name).join()==='Emma,Sophie,James')saved.family=null;if(saved.usuals&&!/Propranolol/.test(saved.usuals))saved.usuals='';
+if(saved.parent==='Mum')saved.parent='Margaret';if(saved.family&&saved.family.map(p=>p.name).join()==='Emma,Sophie,James')saved.family=null;if(saved.usuals&&!/small pink/.test(saved.usuals))saved.usuals='';
 const swap={'Ayşe':'Sophie','Can':'James','Elif':'Emma'};if(saved.family)saved.family.forEach(p=>{if(swap[p.name])p.name=swap[p.name]});if(swap[saved.child])saved.child=swap[saved.child];
 const fam=saved.family||[{name:saved.child||'Emma',minutes:45,load:1},{name:'James',minutes:15,load:1}];
 function famRows(){const box=$('famRows');box.textContent='';fam.forEach((p,i)=>{const r=el('div','fam');['name','minutes','load'].forEach(k=>{const inp=el('input');inp.value=p[k];if(k!=='name'){inp.type='number';inp.min=0}else inp.placeholder=i===0?'You':'Name';inp.oninput=()=>{p[k]=k==='name'?inp.value:+inp.value;if(k==='name'&&i===0)p.touched=true};r.append(inp)});box.append(r)})}
-$('fParent').value=saved.parent||'Margaret';$('fChild').value=saved.child||'Emma';$('fPost').value=saved.postcode||'';$('fUsual').value=saved.usuals||'Margaret is 78 and lives on her own; likes her garden and the crossword. Shopping: semi-skimmed milk 2 pints, Hovis wholemeal medium sliced 800g, Yorkshire Tea 80 bags. Tablets: Propranolol 40 mg, one each morning; Atorvastatin 20 mg, one at night. Pharmacy: Boots, Bethnal Green Road. Eye clinic: Moorfields, City Road.';$('fPost').value=$('fPost').value||'E2 8DY';famRows();
+$('fParent').value=saved.parent||'Margaret';$('fChild').value=saved.child||'Emma';$('fPost').value=saved.postcode||'';$('fUsual').value=saved.usuals||'Margaret is 78 and lives on her own; likes her garden and the crossword. Shopping: semi-skimmed milk 2 pints, Hovis wholemeal medium sliced 800g, Yorkshire Tea 80 bags. Tablets: Propranolol 40 mg, small pink tablets, one each morning; Atorvastatin 20 mg, white tablets, one at night. Pharmacy: Boots, Bethnal Green Road. Eye clinic: Moorfields, City Road.';$('fPost').value=$('fPost').value||'E2 8DY';famRows();
 $('fChild').oninput=()=>{if(!fam[0].touched){fam[0].name=$('fChild').value;famRows()}};
 const drawer=open=>$('drawer').classList.toggle('open',open);$('setupBtn').onclick=()=>drawer(true);$('setupBtn0').onclick=()=>drawer(true);$('drawerClose').onclick=()=>drawer(false);$('note').onclick=()=>{$('noteBox').hidden=false;drawer(true)};
 
