@@ -2,7 +2,7 @@
 // Nothing is written to disk. A check-in lives in memory for a few hours and is then dropped.
 'use strict';
 const crypto = require('crypto'), fs = require('fs'), path = require('path');
-const K = require('./kin.js');
+const K = require('./kin.js'), SHOP = require('./shop.js');
 
 module.exports = function (deps, askModel) {
   const sessions = new Map(), hits = new Map(); let lastTg = '';
@@ -13,7 +13,7 @@ module.exports = function (deps, askModel) {
   function limit(ip, kind, max) { const k = kind + ':' + ip, t = now(), h = (hits.get(k) || []).filter(x => t - x < 3600000); if (h.length >= max) throw fail(429, 'Too many requests. Try again later.'); h.push(t); hits.set(k, h); }
   function get(id) { const s = sessions.get(String(id || '').slice(0, 24)); if (!s) throw fail(404, 'That check-in has expired. Start a new one.'); return s; }
   function sweep() { const t = now(); for (const [id, s] of sessions) if (t - s.at > 4 * 3600000) sessions.delete(id); while (sessions.size > 40) sessions.delete(sessions.keys().next().value); }
-  const view = s => ({ state: s.state, parent: s.parent, child: s.child, family: s.family.map(p => ({ name: p.name, minutes: p.minutes })), turns: s.turns, photos: s.photos.map(p => ({ id: p.id, kind: p.kind, read: p.read || null })), checkin: s.checkin || null, tasks: (s.tasks || []).map(t => Object.assign({}, t, { agent: t.agent ? { state: t.agent.state, label: t.agent.label, answer: t.agent.answer || '', url: t.agent.url || '', check: t.agent.check || null } : null })), told: s.told || '', notes: s.notes || [], story: s.checkin && !s.short ? K.story(s.parent, s.checkin, s.tasks) : '', partial: !!s.partial, missed: (s.tries || []).length, callback: s.callback || '', frame: s.frameN || 0, sees: s.sees || '', sent: !!s.sent, error: s.error || '', log: s.log,
+  const view = s => ({ state: s.state, parent: s.parent, child: s.child, family: s.family.map(p => ({ name: p.name, minutes: p.minutes })), turns: s.turns, photos: s.photos.map(p => ({ id: p.id, kind: p.kind, read: p.read || null })), checkin: s.checkin || null, tasks: (s.tasks || []).map(t => Object.assign({}, t, { agent: t.agent ? { state: t.agent.state, label: t.agent.label, answer: t.agent.answer || '', url: t.agent.url || '', check: t.agent.check || null, steps: t.agent.steps || [] } : null })), told: s.told || '', notes: s.notes || [], story: s.checkin && !s.short ? K.story(s.parent, s.checkin, s.tasks, { now: now() }) : '', partial: !!s.partial, missed: (s.tries || []).length, callback: s.callback || '', frame: s.frameN || 0, sees: s.sees || '', sent: !!s.sent, error: s.error || '', log: s.log,
     patterns: s.patterns || [], week: s.checkin ? K.week(s.history, s.checkin, s.readAt || now()) : [], record: s.checkin ? K.record(s.checkin, s.tasks, s.readAt || now(), s.voice) : null, voice: s.voice || null, voiceNotes: s.voiceNotes || [], usualVoice: K.usual(s.history), sample: !!s.sample });
 
   async function telegram(method, payload, form) {
@@ -31,7 +31,7 @@ module.exports = function (deps, askModel) {
   // The second and last message: sent once every agent is back (or when the call-back is about to ring anyway).
   function maybeUpdate(s, force) { if (s.updateSent || !s.sent || s.quiet || !groupOn() || !s.tasks || !s.tasks.length) return;
     const pending = s.tasks.some(t => t.agent && (t.agent.state === 'working' || t.agent.state === 'queued' || (t.agent.state === 'done' && !t.agent.check))); if (pending && !force) return;
-    s.updateSent = true; tg(s, K.familyUpdate(s.parent, s.tasks, { limit: s.shopLimit, store: 'Ocado', priceOf: t => t.agent && t.agent.check ? K.priceOf(t.agent.check, t.agent.raw) : 0, supply: K.supply(s.checkin, s.readAt || now()) })).then(m => { if (m) s.log.push({ at: now(), text: 'Update sent to the family group' }); }); }
+    s.updateSent = true; tg(s, K.familyUpdate(s.parent, s.tasks, { now: now(), limit: s.shopLimit, store: 'Ocado', priceOf: t => t.agent && t.agent.check ? K.priceOf(t.agent.check, t.agent.raw) : 0, supply: K.supply(s.checkin, s.readAt || now()) })).then(m => { if (m) s.log.push({ at: now(), text: 'Update sent to the family group' }); }); }
   function agentNote(s, t) { const a = t.agent, c = a.check || {}, lines = (c.lines || []).map(l => '• ' + l).join('\n');
     if (t.kind === 'pharmacy') return tg(s, K.pharmacyNote(s.parent, t.owner, t, c, K.supply(s.checkin, s.readAt || now())), taskButtons(s, t));
     if (t.auto) return tg(s, '🛒 ' + t.owner + ', ' + s.parent + '\'s usual shop is ' + (a.signedIn ? 'in her Ocado trolley' : 'ready') + ' and pre-approved (under £' + s.shopLimit + ').\n' + lines + (a.signedIn ? '\nCheck out in the Ocado app when you can.' : '\nCheck out on Ocado when you can.'));
@@ -59,7 +59,24 @@ module.exports = function (deps, askModel) {
   async function hcall(pathname, body) { const key = env().HAI_API_KEY; if (!key) throw fail(503, 'Agents are not switched on.');
     const res = await deps.fetch(H_API + pathname, { method: body ? 'POST' : 'GET', headers: Object.assign({ Authorization: 'Bearer ' + key }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(25000) });
     const j = await res.json().catch(() => ({})); if (!res.ok) { console.log('Agent call refused', pathname.replace(/[a-f0-9-]{20,}/, ':id'), res.status, JSON.stringify(j).slice(0, 300)); throw fail(502, 'The agent service refused the request (' + res.status + ').'); } return j; }
-  function startAgents(s) { if (!env().HAI_API_KEY && !s.signedIn) return; s.tasks.forEach(t => { const brief = K.agentBrief(t, s.postcode, { signedIn: s.signedIn }); if (brief) t.agent = { state: 'queued', label: brief.label, text: brief.text, signedIn: !!brief.signedIn, local: !!brief.signedIn }; }); pump(s); }
+  // Her shopping goes to the demo shop: Kinloop chooses the products, builds the basket, pays within the family's limit and orders, with nobody's approval.
+  // The shop is simulated (ported from the team's mock API); the choices and the limit check are real.
+  async function runShop(s, t) { const a = t.agent = { state: 'working', shop: true, label: 'Ordering from the demo shop', at: now(), checked: now(), steps: [] }, step = x => { a.steps.push(x); s.log.push({ at: now(), text: 'Shop: ' + x }); };
+    try { let pick = SHOP.cleanPick(await askModel(SHOP.pickPrompt(t.what), 250).catch(() => null)); if (!pick.items.length) pick = SHOP.fallbackPick(t.what);
+      if (!pick.items.length) throw new Error('Nothing in the shop matched.');
+      const b = SHOP.basket(pick.items); if (b.error) throw new Error(b.error); step('Chose ' + b.items.map(i => i.name + (i.quantity > 1 ? ' x' + i.quantity : '') + ' £' + i.line_total.toFixed(2)).join(', '));
+      b.substitutions.forEach(x => step('Swapped ' + x.requested.name + ' for ' + x.substitute.name + ' (out of stock)')); step('Basket ' + b.basket_id + ': £' + b.total.toFixed(2));
+      const pay = SHOP.pay(b.basket_id, s.shopLimit > 0 ? s.shopLimit : 0); if (pay.error) throw new Error(pay.error);
+      if (pay.status !== 'authorised') { step('Payment declined: £' + b.total.toFixed(2) + ' is over the £' + s.shopLimit + ' limit'); t.over = b.total;
+        Object.assign(a, { state: 'done', answer: 'Over the £' + s.shopLimit + ' limit (£' + b.total.toFixed(2) + '), so not paid. Needs a yes.', check: { matches: true, headline: 'Over the limit: £' + b.total.toFixed(2), lines: b.items.map(i => i.name) }, took: Math.round((now() - a.at) / 1000) }); }
+      else { step('Paid £' + pay.amount.toFixed(2) + ' within the £' + s.shopLimit + ' limit (' + pay.payment_id + ')'); const o = SHOP.order(b.basket_id, pay.payment_id, now()); if (o.error) throw new Error(o.error); const d = SHOP.delivery(o.order_id);
+        step('Order ' + o.order_id + ' confirmed. Delivery ' + K.slotWords(d.delivery_slot, now()));
+        t.ordered = { id: o.order_id, total: o.total, slot: d.delivery_slot, items: b.items.map(i => i.name) }; t.state = 'confirmed'; t.by = 'Kinloop'; t.auto = true; t.at = now();
+        Object.assign(a, { state: 'done', answer: 'Ordered: £' + o.total.toFixed(2) + ', arrives ' + K.slotWords(d.delivery_slot, now()) + '. Order ' + o.order_id + ' (demo shop).', check: { matches: true, headline: 'Ordered: £' + o.total.toFixed(2), lines: b.items.map(i => i.name) }, took: Math.round((now() - a.at) / 1000) }); } }
+    catch (e) { Object.assign(a, { state: 'failed', answer: 'The demo shop couldn\'t take the order: ' + String(e.message || e).slice(0, 120) }); step('Stopped: ' + a.answer); }
+    maybeUpdate(s); closeLoop(s); }
+  function startAgents(s) { s.tasks.filter(t => t.kind === 'shopping').forEach(t => { runShop(s, t); }); if (!env().HAI_API_KEY) return;
+    s.tasks.filter(t => t.kind !== 'shopping').forEach(t => { const brief = K.agentBrief(t, s.postcode, { signedIn: s.signedIn }); if (brief) t.agent = { state: 'queued', label: brief.label, text: brief.text, signedIn: !!brief.signedIn, local: !!brief.signedIn }; }); pump(s); }
   // The same web agent, given a browser that keeps the family's own sign-ins (they signed in themselves, once). Used only for her usual shop.
   // The family's vault in H Company, found by its name ("Ocado" in it) unless HAI_VAULT_ID is set. Only its id is read; the logins in it never come here.
   let vaultId = null; const findVault = async () => { const set = env().HAI_VAULT_ID || ''; if (/^[0-9a-f-]{36}$/i.test(set)) return set; if (vaultId !== null) return vaultId;
@@ -116,7 +133,7 @@ module.exports = function (deps, askModel) {
     if (s.told && (s.callback === 'ringing' || s.callback === 'talking')) return void setTimeout(() => closeLoop(s, force), 10000);
     s.telling = true; const start = now(), ready = () => !s.tasks.some(t => t.agent && (t.agent.state === 'working' || t.agent.state === 'queued' || (t.agent.state === 'done' && !t.agent.check)));
     const go = () => { if (!ready() && now() - start < (toldOnly ? 360000 : 90000)) return setTimeout(go, 3000); maybeUpdate(s, true); const full = s.tasks.every(t => t.state === 'confirmed');
-      const told = !s.waitReplies && !full && !!s.sent; s.told = K.report(s.parent, s.tasks, { told }); s.facts = K.updateFacts(s.parent, s.tasks, { told }); s.partial = !full && !told; s.round = (s.round || 0) + 1; s.callback = ''; s.toldAt = now(); s.telling = false;
+      const told = !s.waitReplies && !full && !!s.sent; s.told = K.report(s.parent, s.tasks, { told, now: now() }); s.facts = K.updateFacts(s.parent, s.tasks, { told, now: now() }); s.partial = !full && !told; s.round = (s.round || 0) + 1; s.callback = ''; s.toldAt = now(); s.telling = false;
       s.log.push({ at: now(), text: full ? s.parent + ' told what has been sorted' : s.parent + ' told what is sorted and what is still open' }); };
     go(); }
   // Live notes: refreshed after she speaks, at most every few seconds, never two at once.
