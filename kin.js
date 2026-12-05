@@ -148,8 +148,8 @@
       if (same) { same.note = p.carried ? 'Asked for twice' : p.text; same.urgency = 'today'; } else out.needs.push(Object.assign({ quote: '' }, p.need, { note: p.carried ? 'Carried over: nobody confirmed it' : p.text })); });
     out.needs = out.needs.slice(0, 6); return out; }
   // Six earlier mornings for a demonstration. Always labelled as a sample wherever it is shown.
-  function seedWeek(now) { const rows = [['good', 4, 'Did the crossword and rang her sister Jean.'], ['good', 4, ''], ['poor', 3, 'Knee was aching after an afternoon in the garden.'], ['good', 4, 'Planted the tulip bulbs.'], ['good', 5, 'Emma and James came round for lunch.'], ['good', 4, 'The boiler has started making a banging noise.']], d0 = new Date(now); d0.setHours(12, 0, 0, 0);
-    return rows.map((r, i) => ({ d: dayKey(d0.getTime() - (6 - i) * 86400000), ate: 'yes', meds: 'taken', sleep: r[0], mood: r[1], note: r[2], m: { mins: [3.4, 3.1, 3.8, 3.3, 3.6, 3.2][i], words: [108, 96, 118, 104, 125, 99][i], reply: [11.0, 9.6, 11.9, 10.5, 12.6, 10.0][i] }, open: i === 5 ? [{ what: 'Get someone to look at the boiler: it is banging', kind: 'home' }] : [] })); }
+  function seedWeek(now) { const rows = [['good', 4, 'Did the crossword and rang her sister Jean.'], ['good', 4, ''], ['poor', 3, 'Knee was aching after an afternoon in the garden.'], ['good', 4, 'Planted the tulip bulbs.'], ['good', 5, 'Emma and James came round for lunch.'], ['good', 4, 'Said the tulips should come up in spring.']], d0 = new Date(now); d0.setHours(12, 0, 0, 0);
+    return rows.map((r, i) => ({ d: dayKey(d0.getTime() - (6 - i) * 86400000), ate: 'yes', meds: 'taken', sleep: r[0], mood: r[1], note: r[2], m: { mins: [3.4, 3.1, 3.8, 3.3, 3.6, 3.2][i], words: [108, 96, 118, 104, 125, 99][i], reply: [11.0, 9.6, 11.9, 10.5, 12.6, 10.0][i] }, open: [] })); }
 
   // What the voice agent is told before a call, so it can pick up where the last one left off. Built only from the day records.
   function recall(history) { const h = (history || []).slice(-3); if (!h.length) return 'This is the first call, so there is nothing to remember yet.';

@@ -42,6 +42,9 @@ module.exports = function (deps, askModel) {
       s.photos.filter(p => p.kind === 'show').forEach(p => jobs.push(readShown(p)));
       const [checkin, ...shown] = await Promise.all(jobs);
       s.readAt = now(); s.voice = K.measure(s.turns); s.voiceNotes = K.compareVoice(s.voice, K.usual(s.history)); const said = K.merge(checkin, shown); s.patterns = K.patterns(s.history, said, s.readAt).map(p => ({ key: p.key, text: p.text, good: !!p.good }));
+      // A call that was cut off before she said anything real creates no jobs, carries nothing over, and sends the family nothing.
+      const herWords = String(words || '').replace(/\b(answer|hello|hi|yes|yeah|ok|okay|hiya|morning)\b/gi, ' ').split(/\s+/).filter(Boolean).length;
+      if (herWords < 2 && !shown.length) { s.checkin = Object.assign({}, said, { needs: [], summary: 'The call was cut off before ' + s.parent + ' could say much. Nothing was sent to the family.' }); s.tasks = []; s.short = true; s.state = 'ready'; s.log.push({ at: now(), text: 'Call cut short: no tasks, nothing sent' }); return; }
       s.checkin = K.withPatterns(said, K.patterns(s.history, said, s.readAt)); s.tasks = K.assign(s.checkin, s.family, s.readAt); s.state = 'ready'; startAgents(s); sendNote(s); if (s.tasks.length) setTimeout(() => closeLoop(s, true), s.updateMins * 60000).unref?.(); s.log.push({ at: now(), text: 'Call read: ' + s.tasks.length + ' task' + (s.tasks.length === 1 ? '' : 's') + ' assigned' });
     } catch (e) { s.state = 'failed'; s.error = e.say || (e.status === 503 ? 'The model is not switched on.' : 'The call could not be read. Try again.'); console.log('Kin process failed', e.message, e.why || ''); }
   }
