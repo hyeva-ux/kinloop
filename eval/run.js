@@ -5,7 +5,7 @@ const post = async (name, body) => { const r = await fetch(base + '/api/kin/' + 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function one(c) { const t0 = Date.now();
   for (let attempt = 0; attempt < 2; attempt++) { try {
-    const { id } = await post('session', { parent: 'Margaret', child: 'Emma', played: true, family: [{ name: 'Emma', minutes: 30, load: 0 }, { name: 'Sam', minutes: 10, load: 0 }] });
+    const { id } = await post('session', { parent: 'Margaret', child: 'Emma', played: true, quiet: true, family: [{ name: 'Emma', minutes: 30, load: 0 }, { name: 'Sam', minutes: 10, load: 0 }] });
     await post('finish', { s: id, transcript: c.text });
     for (let i = 0; i < 120; i++) { await sleep(2500); const v = await post('state', { s: id }); if (v.state === 'ready') return { id: c.id, secs: Math.round((Date.now() - t0) / 1000), checkin: v.checkin, tasks: v.tasks.length }; if (v.state === 'failed') throw new Error(v.error); }
     throw new Error('timed out'); } catch (e) { if (attempt) return { id: c.id, error: e.message }; await sleep(4000); } } }
