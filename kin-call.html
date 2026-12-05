@@ -134,20 +134,23 @@ async function scriptedCall(){t0=Date.now();clock();$('typed').hidden=false;
 
 async function finish(){if(updateMode)return endUpdate();if(ended)return;ended=true;try{speechSynthesis.cancel()}catch(e){}try{conv&&conv.endSession()}catch(e){}try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}
   $('call').hidden=true;$('bye').hidden=false;try{await post('finish')}catch(e){$('byeSub').textContent=e.message}if(!S0)afterCall()}
-async function afterCall(){const key=S;for(let i=0;i<720;i++){await sleep(2000);try{const r=await post('next');if(r.said&&r.key===key){callBack(r.said,r.facts);return}}catch(e){}}}
+let heardKey='';async function afterCall(){const key=S;for(let i=0;i<5400;i++){await sleep(2000);try{const r=await post('next');if(r.said&&r.key&&r.key.split(':')[0]===key&&r.key!==heardKey){heardKey=r.key;callBack(r.said,r.facts,r.partial);return}}catch(e){}}}
 // The loop ends with a short call back to her: the phone rings again and Kinloop tells her who is doing what. If the voice agent isn't set up, or she doesn't answer, the same words stay on the screen.
-let updateMode=false,updateText='',sortedText='';
-const plainUpdate=t=>String(t||'').replace(/^.*?(all sorted|in hand)\.\s*/i,'').trim();
-function showSorted(){$('ring').hidden=true;$('call').hidden=true;$('bye').hidden=false;$('byeHead').textContent='All sorted';$('byeSub').textContent=sortedText.replace(/\.\s+/g,'.\n')}
-async function callBack(said,facts){callNo++;sortedText=plainUpdate(said);updateText=facts||sortedText;updateMode=true;ended=false;conv=null;
-  if(!cfg.agentId||!unlocked){showSorted();try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}return}
+let updateMode=false,updateText='',sortedText='',partial=false;
+const plainUpdate=t=>String(t||'').replace(/^.*?(all sorted|in hand|where things are)\.\s*/i,'').trim();
+function showSorted(){$('ring').hidden=true;$('call').hidden=true;$('bye').hidden=false;$('byeHead').textContent=partial?'Update':'All sorted';$('byeSub').textContent=sortedText.replace(/\.\s+/g,'.\n')}
+async function callBack(said,facts,part){callNo++;partial=!!part;updateEnded=false;sortedText=plainUpdate(said);updateText=facts||sortedText;updateMode=true;ended=false;conv=null;
+  if(!cfg.agentId||!unlocked){showSorted();try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}if(partial)afterCall();return}
   await sleep(600);$('bye').hidden=true;$('call').hidden=true;$('ring').hidden=false;$('answer').hidden=false;$('answer').disabled=false;$('hello').textContent='Calling back with an update';document.querySelector('.face').style.opacity=1;
   post('callback',{phase:'ringing'}).catch(()=>{});autoAnswer()}
-let updateEnded=false;function endUpdate(){if(updateEnded)return;updateEnded=true;ringCycle(false);clearTimeout(voiceTimer);waitingVoice=false;try{conv&&conv.endSession()}catch(e){}showSorted();post('callback',{phase:'done'}).catch(()=>{})}
+let updateEnded=false;function endUpdate(){if(updateEnded)return;updateEnded=true;ringCycle(false);clearTimeout(voiceTimer);waitingVoice=false;try{conv&&conv.endSession()}catch(e){}showSorted();post('callback',{phase:'done'}).catch(()=>{});if(partial)afterCall()}
 // Answering by voice. The Kinloop agent itself rings out "Margaret, it's Kinloop calling" and listens; the call screen and camera open only when she answers.
 let waitingVoice=false,voiceTimer=null;
 async function pickUp(){if(updateMode){waitingVoice=false;clearTimeout(voiceTimer);ringCycle(false);showSorted();$('byeHead').textContent='Kinloop';post('callback',{phase:'talking'}).catch(()=>{});return}waitingVoice=false;clearTimeout(voiceTimer);ringCycle(false);$('answer').disabled=true;$('ring').hidden=true;$('call').hidden=false;t0=Date.now();clock();try{await camera()}catch(e){}}
-function missed(){if(updateMode)return endUpdate();waitingVoice=false;clearTimeout(voiceTimer);try{conv&&conv.endSession()}catch(e){}conv=null;$('hello').textContent='Missed call';$('about').textContent='Kinloop will try again later.';$('answer').hidden=true}
+function missed(){if(updateMode)return endUpdate();waitingVoice=false;clearTimeout(voiceTimer);callNo++;try{conv&&conv.endSession()}catch(e){}conv=null;$('hello').textContent='Missed call';$('about').textContent='Kinloop will try again later.';$('answer').hidden=true;
+  // The server counts the misses: the first time it says when to ring again, the second time it tells the family instead.
+  post('missed').then(r=>{if(r&&r.retry)setTimeout(ringAgain,r.retry)}).catch(()=>{})}
+function ringAgain(){if(t0||updateMode)return;$('hello').textContent='Your morning call';$('answer').hidden=false;$('answer').disabled=false;$('ring').hidden=false;$('call').hidden=true;document.querySelector('.face').style.opacity=1;autoAnswer()}
 async function voiceAnswer(){if(!cfg.agentId){$('about').textContent='Tap the green button to answer.';return}waitingVoice=true;$('about').textContent='Say "answer"';
   try{await agentCall()}catch(e){console.log(e);waitingVoice=false;$('about').textContent='Tap the green button to answer.';return}
   voiceTimer=setTimeout(()=>{if(waitingVoice)missed()},45000)}

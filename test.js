@@ -35,6 +35,13 @@ t('kinloop: the button says what the person agrees to, and only her usual shop u
   assert.ok(K.preApproved({ kind: 'shopping' }, ok, '', 25)); assert.ok(!K.preApproved({ kind: 'shopping' }, ok, '', 0)); assert.ok(!K.preApproved({ kind: 'shopping' }, Object.assign({}, ok, { matches: false }), '', 25));
   assert.ok(!K.preApproved({ kind: 'pharmacy' }, ok, '', 25)); assert.ok(!K.preApproved({ kind: 'shopping' }, { matches: true, headline: 'Basket ready, £31.20' }, '', 25)); assert.ok(!K.preApproved({ kind: 'shopping' }, { matches: true, headline: 'Basket ready' }, '', 25)); });
 
+t('kinloop: she is told what is done and what is still open, and the family hears when she does not pick up', () => {
+  const tasks = [{ what: 'Order milk', owner: 'James', by: 'James', state: 'confirmed', kind: 'shopping' }, { what: 'Arrange for someone to fix Margaret\'s boiler', owner: 'Emma', state: 'assigned', kind: 'home' }];
+  const r = K.report('Margaret', tasks); assert.ok(/where things are/.test(r) && /Not sorted yet: arrange for someone to fix your boiler/.test(r) && /Emma has been asked/.test(r) && !/in hand/.test(r));
+  assert.ok(/Not sorted yet/.test(K.updateFacts('Margaret', tasks))); tasks[1].state = 'confirmed'; assert.ok(/in hand/.test(K.report('Margaret', tasks)));
+  assert.strictEqual(K.missedNote('Margaret', ['10:00', '10:10']), '📵 Margaret didn\'t answer Kinloop\'s call at 10:00 or 10:10. Can someone give her a ring?');
+  const p = K.pharmacyNote('Margaret', 'Emma', {}, { item: 'Propranolol 40mg', place: 'Boots, 210 Roman Road', hours: '9:00-18:00' }); assert.ok(/Emma, Margaret's running low on Propranolol 40mg/.test(p) && /Her pharmacy: Boots, 210 Roman Road, open 9:00-18:00/.test(p)); });
+
 // The server end to end, with the model and Telegram replaced by stand-ins.
 const { server, deps } = require('./server.js');
 const out = [], check = (name, ok) => out.push((ok ? 'ok   ' : 'FAIL ') + 'server: ' + name);
@@ -60,6 +67,21 @@ server.listen(0, async () => { const base = 'http://localhost:' + server.address
       await kp('confirm', { s: id, task: st.tasks[0].id, name: 'James' }); let told = ''; for (let i = 0; i < 20 && !told; i++) { told = (await kp('state', { s: id })).told; await new Promise(r => setTimeout(r, 30)); }
       check('when every task is taken, Margaret is told', /in hand/.test(told));
       check('a sample call never rings her phone', !(await kp('next', {})).s); }
+    { const sent = []; deps.env = { FEATHERLESS_API_KEY: 'test', TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_CHAT_ID: '-100' };
+      deps.fetch = async (u, o) => { if (String(u).includes('api.telegram.org')) { sent.push(JSON.parse(o.body).text || ''); return { ok: true, json: async () => ({ ok: true, result: { message_id: 9 } }) }; }
+        return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ ate: 'yes', needs: [{ what: 'Buy milk', kind: 'shopping' }, { what: 'Arrange for someone to fix the boiler', kind: 'home' }], summary: 's' }) } }] }) }; };
+      const kp = (n, b) => fetch(base + '/api/kin/' + n, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
+      const fam = [{ name: 'James', minutes: 15, load: 0 }, { name: 'Emma', minutes: 45, load: 0 }];
+      const a = await kp('session', { parent: 'Margaret', child: 'Emma', family: fam, retryMins: 1 }); const first = await kp('missed', { s: a.id }), second = await kp('missed', { s: a.id }), third = await kp('missed', { s: a.id });
+      check('no answer: she is rung again, then the family is told once', first.retry === 60000 && !second.retry && !third.retry && sent.filter(x => /didn't answer Kinloop's call at \d\d:\d\d or \d\d:\d\d/.test(x)).length === 1);
+      await kp('turn', { s: a.id, role: 'user', message: 'hello' }); const realNow = deps.now; const b = await kp('session', { parent: 'Margaret', child: 'Emma', family: fam, updateMins: 5, quiet: true }); await kp('finish', { s: b.id, transcript: 'Margaret: I need milk and the boiler is banging' });
+      let st; for (let i = 0; i < 20; i++) { st = await kp('state', { s: b.id }); if (st.state === 'ready') break; await new Promise(r => setTimeout(r, 30)); }
+      await kp('confirm', { s: b.id, task: st.tasks[0].id, name: st.tasks[0].owner }); const early = await kp('state', { s: b.id });
+      const t0 = Date.now(); deps.now = () => t0 + 6 * 60000; let late; for (let i = 0; i < 20; i++) { late = await kp('state', { s: b.id }); if (late.told) break; await new Promise(r => setTimeout(r, 30)); }
+      const nx = await kp('next', {}); await kp('confirm', { s: b.id, task: st.tasks[1].id, name: st.tasks[1].owner }); let fin; for (let i = 0; i < 20; i++) { fin = await kp('state', { s: b.id }); if (fin.told && !fin.partial) break; await new Promise(r => setTimeout(r, 30)); }
+      const nx2 = await kp('next', {}); deps.now = realNow;
+      check('the update comes when time is up, says what is still open, and a second one follows once it is sorted', !early.told && late.partial && /Not sorted yet/.test(late.told) && nx.partial && /:1$/.test(nx.key) && !fin.partial && /in hand/.test(fin.told) && /:2$/.test(nx2.key));
+      deps.env = { FEATHERLESS_API_KEY: 'test' }; }
   } catch (e) { out.push('FAIL server: ' + e.message); }
   server.close(); out.forEach(l => console.log(l)); const failed = out.filter(l => l.startsWith('FAIL')).length;
   console.log(n + ' tests passed, ' + (out.length - failed) + ' of ' + out.length + ' server checks passed'); if (failed) process.exit(1); });

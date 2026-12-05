@@ -107,6 +107,7 @@ pre{font:400 13px/1.5 var(--f);white-space:pre-wrap;background:#141417;border-ra
   <label>About her, and her usuals<input id="fUsual" autocomplete="off"></label>
   <label>Daily call time<input id="fTime" type="time" value="10:00"></label>
   <label>Her usual shopping is pre-approved up to (£)<input id="fShop" type="number" min="0" max="200" value="25"></label>
+  <div class="fam" style="grid-template-columns:1fr 1fr"><label>Ring her back with an update within (minutes)<input id="fUpdate" type="number" min="1" max="240" value="30"></label><label>If she doesn't answer, try again after (minutes)<input id="fRetry" type="number" min="1" max="60" value="10"></label></div>
   <div class="fam"><span class="lab">Family</span><span class="lab">Minutes away</span><span class="lab">Jobs this week</span></div>
   <div id="famRows" style="display:flex;flex-direction:column;gap:8px"></div>
   <p class="lab" id="cfgNote" style="line-height:1.6"></p>
@@ -148,7 +149,7 @@ async function start(sample){$('idleErr').textContent='';family=fam.map(p=>({nam
   if(!family.length||!child){$('idleErr').textContent='Open Setup and add your name first.';return drawer(true)}
   const postcode=Kin.cleanPostcode($('fPost').value);let history=mem.get().filter(x=>x.d<Kin.dayKey(Date.now()));isSample=false;if(!history.length){history=Kin.seedWeek(Date.now());isSample=true}
   try{localStorage.setItem('kinloop.setup',JSON.stringify({parent,child,family,postcode,usuals:$('fUsual').value,time:callTime()}))}catch(e){}
-  try{cfg=await post('config');const r=await post('session',{parent,child,family,history,postcode,usuals:$('fUsual').value,shopLimit:+$('fShop').value||0,sample:isSample,played:!!sample});resumed=false;sid=r.id;try{localStorage.setItem('kinloop.sid',sid)}catch(e){}endedAt=0;t0=0;shownTurns=0;built='';frameSeen=0;parentName=parent;drawer(false);
+  try{cfg=await post('config');const r=await post('session',{parent,child,family,history,postcode,usuals:$('fUsual').value,shopLimit:+$('fShop').value||0,updateMins:+$('fUpdate').value||30,retryMins:+$('fRetry').value||10,sample:isSample,played:!!sample});resumed=false;sid=r.id;try{localStorage.setItem('kinloop.sid',sid)}catch(e){}endedAt=0;t0=0;shownTurns=0;built='';frameSeen=0;parentName=parent;drawer(false);
     ['caps','shots','facts','seenBox','people','pats','weekBox','meter','sendMsg','heardWait','vtime','summary','voice'].forEach(i=>$(i).textContent='');lastCap='';clearInterval(typing);$('told').hidden=true;$('famqr').hidden=true;$('flag').hidden=true;$('send').hidden=true;$('note').hidden=true;$('noteBox').hidden=true;$('vname').textContent=parent;$('who').textContent=parent.slice(0,1).toUpperCase();picture('','');
     isSampleCall=!!sample;if(sample){stage(true);people([]);picture('/kin/sample.jpg','Sample call');const t=Kin.SAMPLES[sample-1].text.replace(/Margaret/g,parent).replace(/Emma/g,child),lines=t.split('\n').map(l=>({role:/^Kinloop:/.test(l)?'agent':'user',message:l.replace(/^[^:]+:\s*/,'')}));
       t0=Date.now();$('orb').className='dot on';for(let i=0;i<lines.length;i++){caps(lines.slice(0,i+1),parent);post('turn',{s:sid,role:lines[i].role,message:lines[i].message}).catch(()=>{});await new Promise(r=>setTimeout(r,Math.min(3200,900+lines[i].message.length*30)))}
@@ -204,7 +205,7 @@ async function tick(){if(!sid)return;let v;try{v=await post('state',{s:sid})}cat
       $('famqr').hidden=false;drawQr(location.origin+'/kin/family?s='+sid,'fqr');$('flag').hidden=!c.redFlag;if(c.redFlag)$('flag').textContent=v.parent+' mentioned '+c.redFlag+'. Kinloop told them to call 999. Ring them now.';
       v.photos.filter(p=>p.kind==='show'&&p.read&&p.read.title).forEach(p=>$('seenBox').append(el('span','bad','Shown: '+p.read.title)))}
     weekStrip(v);if(!isSample&&!v.sample)mem.add(v.record);
-    if(v.told){const b=$('told'),lab=v.callback==='ringing'?'Calling '+v.parent+' back with the update…':v.callback==='talking'?'On the phone to '+v.parent+' now':v.callback==='done'?'\u2713 '+v.parent+' has heard the update':'Kinloop to '+v.parent,sig=lab+v.told;if(b.dataset.sig!==sig){b.dataset.sig=sig;b.textContent='';b.append(el('small',null,lab),document.createTextNode(v.told));b.hidden=false}}
+    if(v.told){const b=$('told'),lab=v.callback==='ringing'?'Calling '+v.parent+' back with the update…':v.callback==='talking'?'On the phone to '+v.parent+' now':v.callback==='done'?'\u2713 '+v.parent+' has heard the update':'Kinloop to '+v.parent,sig=lab+v.told+(v.partial?1:0);if(b.dataset.sig!==sig){b.dataset.sig=sig;b.textContent='';b.append(el('small',null,lab),document.createTextNode(v.told));b.hidden=false}}
     people(v.tasks);const done=v.tasks.length&&v.tasks.every(t=>t.state==='confirmed');
     $('notePre').textContent=Kin.digest(v.parent,c,v.tasks,Date.now());$('note').hidden=false;$('send').hidden=!cfg.telegram;$('send').disabled=v.sent;$('send').textContent=v.sent?'Sent to the family group ✓':'Send to the family group';
     const read=v.log.find(l=>/^Call read/.test(l.text)),lastOk=v.tasks.filter(t=>t.at).map(t=>t.at).sort().pop(),m=$('meter');m.textContent='';
