@@ -27,7 +27,11 @@ module.exports = function (deps, askModel) {
   const taskButtons = (s, t) => ({ inline_keyboard: [[{ text: K.actionWords(t.kind), callback_data: 'c:' + s.id + ':' + t.id }, { text: 'Pass it on', callback_data: 'p:' + s.id + ':' + t.id }]] });
   const groupOn = () => !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID);
   function tg(s, text, markup) { if (!groupOn() || s.quiet) return Promise.resolve(null); return telegram('sendMessage', Object.assign({ chat_id: env().TELEGRAM_CHAT_ID, text }, markup ? { reply_markup: markup } : {})).catch(e => { console.log('Group message not sent', e.message); return null; }); }
-  async function sendNote(s) { if (s.sent || !groupOn() || s.quiet) return; s.sent = true; const m = await tg(s, K.digest(s.parent, s.checkin, s.tasks, now()), keyboard(s)); s.msg = m && m.message_id; if (m) s.log.push({ at: now(), text: 'Note sent to the family group' }); closeLoop(s); }
+  async function sendNote(s) { if (s.sent || !groupOn() || s.quiet) return; s.sent = true; const m = await tg(s, K.digest(s.parent, s.checkin, s.tasks, now())); s.msg = m && m.message_id; if (m) s.log.push({ at: now(), text: 'Note sent to the family group' }); maybeUpdate(s); closeLoop(s); }
+  // The second and last message: sent once every agent is back (or when the call-back is about to ring anyway).
+  function maybeUpdate(s, force) { if (s.updateSent || !s.sent || s.quiet || !groupOn() || !s.tasks || !s.tasks.length) return;
+    const pending = s.tasks.some(t => t.agent && (t.agent.state === 'working' || t.agent.state === 'queued' || (t.agent.state === 'done' && !t.agent.check))); if (pending && !force) return;
+    s.updateSent = true; tg(s, K.familyUpdate(s.parent, s.tasks, { limit: s.shopLimit, store: 'Ocado', priceOf: t => t.agent && t.agent.check ? K.priceOf(t.agent.check, t.agent.raw) : 0, supply: K.supply(s.checkin, s.readAt || now()) })).then(m => { if (m) s.log.push({ at: now(), text: 'Update sent to the family group' }); }); }
   function agentNote(s, t) { const a = t.agent, c = a.check || {}, lines = (c.lines || []).map(l => '• ' + l).join('\n');
     if (t.kind === 'pharmacy') return tg(s, K.pharmacyNote(s.parent, t.owner, t, c, K.supply(s.checkin, s.readAt || now())), taskButtons(s, t));
     if (t.auto) return tg(s, '🛒 ' + t.owner + ', ' + s.parent + '\'s usual shop is ' + (a.signedIn ? 'in her Ocado trolley' : 'ready') + ' and pre-approved (under £' + s.shopLimit + ').\n' + lines + (a.signedIn ? '\nCheck out in the Ocado app when you can.' : '\nCheck out on Ocado when you can.'));
@@ -76,9 +80,9 @@ module.exports = function (deps, askModel) {
   function finished(s, t, a, text, ok) { a.answer = text || 'The agent finished without an answer.'; a.state = text && ok ? 'done' : 'failed'; a.took = Math.round((now() - a.at) / 1000);
     if (a.state === 'done') { askModel(K.checkPrompt(t, a.raw, a.label), 350).then(v => { a.check = K.cleanCheck(v);
       if (t.state !== 'confirmed' && K.preApproved(t, a.check, a.raw, s.shopLimit)) { t.state = 'confirmed'; t.by = t.owner; t.auto = true; t.at = now(); s.log.push({ at: now(), text: 'Usual shop £' + K.priceOf(a.check, a.raw).toFixed(2) + ' pre-approved; ' + t.owner + ' checks out' }); refreshNote(s); closeLoop(s); }
-      if (t.state !== 'confirmed' || t.auto) agentNote(s, t); s.log.push({ at: now(), text: (a.check.matches ? 'Checked: matches what she asked' : 'Checked: ' + a.check.issue) }); }, () => {}); }
+      s.log.push({ at: now(), text: (a.check.matches ? 'Checked: matches what she asked' : 'Checked: ' + a.check.issue) }); maybeUpdate(s); closeLoop(s); }, () => { a.check = { matches: false, issue: 'could not be checked', lines: [] }; maybeUpdate(s); }); }
     s.log.push({ at: now(), text: (a.state === 'done' ? 'Agent finished in ' + a.took + ' seconds: ' : 'Agent stopped: ') + a.label.toLowerCase() });
-    if (a.state === 'done' && s.sent && env().TELEGRAM_CHAT_ID) telegram('sendMessage', { chat_id: env().TELEGRAM_CHAT_ID, text: '🔎 ' + t.owner + ', for "' + t.what + '":\n' + a.answer }).catch(() => {});
+    if (a.state !== 'done') maybeUpdate(s);
     pump(s); closeLoop(s); }
   // Called while someone is watching the check-in. Looks at each working agent at most every four seconds.
   function checkAgents(s) { (s.tasks || []).forEach(t => { const a = t.agent; if (a && a.local && a.state === 'working' && now() - a.at > 600000) { a.state = 'failed'; a.answer = 'The shopping helper on the laptop did not finish.'; }
@@ -111,7 +115,7 @@ module.exports = function (deps, askModel) {
     if (s.told && (!s.partial || !all)) return; if (!s.told && !all && !force && !toldOnly) return;
     if (s.told && (s.callback === 'ringing' || s.callback === 'talking')) return void setTimeout(() => closeLoop(s, force), 10000);
     s.telling = true; const start = now(), ready = () => !s.tasks.some(t => t.agent && (t.agent.state === 'working' || t.agent.state === 'queued' || (t.agent.state === 'done' && !t.agent.check)));
-    const go = () => { if (!ready() && now() - start < (toldOnly ? 360000 : 90000)) return setTimeout(go, 3000); const full = s.tasks.every(t => t.state === 'confirmed');
+    const go = () => { if (!ready() && now() - start < (toldOnly ? 360000 : 90000)) return setTimeout(go, 3000); maybeUpdate(s, true); const full = s.tasks.every(t => t.state === 'confirmed');
       const told = !s.waitReplies && !full && !!s.sent; s.told = K.report(s.parent, s.tasks, { told }); s.facts = K.updateFacts(s.parent, s.tasks, { told }); s.partial = !full && !told; s.round = (s.round || 0) + 1; s.callback = ''; s.toldAt = now(); s.telling = false;
       s.log.push({ at: now(), text: full ? s.parent + ' told what has been sorted' : s.parent + ' told what is sorted and what is still open' }); };
     go(); }
@@ -145,10 +149,10 @@ module.exports = function (deps, askModel) {
     next: async () => { let best = null, told = null; for (const s of sessions.values()) { if (s.state === 'waiting' && !s.played && now() - s.at < 15 * 60000 && (!best || s.at > best.at)) best = s; if (s.told && now() - s.toldAt < 30 * 60000 && (!told || s.toldAt > told.toldAt)) told = s; } return best ? { s: best.id } : told ? { said: told.told, facts: told.facts || '', key: told.id + ':' + (told.round || 1), partial: !!told.partial } : {}; },
     look: async b => { const s = get(b.s); if (!s.frame || s.state !== 'live' || s.looking || now() - (s.lookAt || 0) < 7000) return { sees: s.sees || '' }; s.looking = true; s.lookAt = now();
       try { const v = K.cleanSees(await askModel([{ type: 'text', text: K.lookPrompt() }, { type: 'image_url', image_url: { url: s.frame } }], 60)); if (v) s.sees = v; } catch (e) {} s.looking = false; return { sees: s.sees || '' }; },
-    callback: async b => { const s = get(b.s), p = ['ringing', 'talking', 'done'].includes(b.phase) ? b.phase : ''; if (p && s.told && s.callback !== 'done') { s.callback = p; if (p === 'done') tg(s, '📞 Kinloop rang ' + s.parent + ' and told her:\n' + s.told); s.log.push({ at: now(), text: p === 'ringing' ? 'Calling ' + s.parent + ' back' : p === 'talking' ? s.parent + ' answered the call-back' : s.parent + ' has heard the update' }); } return { ok: true }; },
+    callback: async b => { const s = get(b.s), p = ['ringing', 'talking', 'done'].includes(b.phase) ? b.phase : ''; if (p && s.told && s.callback !== 'done') { s.callback = p;  s.log.push({ at: now(), text: p === 'ringing' ? 'Calling ' + s.parent + ' back' : p === 'talking' ? s.parent + ' answered the call-back' : s.parent + ' has heard the update' }); } return { ok: true }; },
     shown: async b => { const s = get(b.s), p = s.photos.find(x => x.id === b.p); if (!p) throw fail(404, 'Not found.'); const r = await readShown(p); refreshNotes(s); return { title: r.title, details: r.details, kind: r.kind }; },
     frame: async b => { const s = get(b.s), d = String(b.image || ''); if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 120000) throw fail(400, 'That picture could not be used.'); if (s.state === 'waiting' || s.state === 'live') { s.frame = d; s.frameN = (s.frameN || 0) + 1; } return { ok: true }; },
-    state: async b => { const s = get(b.s); checkAgents(s); if (s.readAt && !s.told && now() - s.readAt > s.updateMins * 60000) closeLoop(s, true); else if (s.state === 'ready') closeLoop(s); return view(s); },
+    state: async b => { const s = get(b.s); checkAgents(s); if (s.readAt && !s.told && now() - s.readAt > s.updateMins * 60000) closeLoop(s, true); else if (s.state === 'ready') { maybeUpdate(s); closeLoop(s); } return view(s); },
     // Her phone rang and she didn't pick up. The first time it tries again later; the second time the family group is told.
     missed: async b => { const s = get(b.s); if (s.state !== 'waiting') return {}; s.tries = s.tries || []; if (s.tries.length >= 3) return {}; s.tries.push(hhmm(now())); s.log.push({ at: now(), text: 'No answer at ' + s.tries[s.tries.length - 1] });
       if (s.tries.length < 3) return { retry: Math.round(s.retryMins * 60000) }; tg(s, K.missedNote(s.parent, s.tries)); s.log.push({ at: now(), text: 'Family told ' + s.parent + ' did not answer' }); return {}; },
