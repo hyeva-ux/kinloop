@@ -4,7 +4,7 @@
 
 Kinloop rings an older parent every morning, listens to how she is and what she needs, and gets it sorted: it orders her shopping within a budget the family pre-approved, finds what's needed for anything a person has to do, tells the family on Telegram, and rings her back to say what's been done.
 
-Built in a day for the Encode Club Wellness Hackathon, Care track. 4th place.
+Built in a day for the Encode Club Wellness Hackathon. 4th place overall.
 
 [![Watch the Kinloop film (75 seconds)](media/kinloop-film-cover.jpg)](media/kinloop-film.mp4)
 
