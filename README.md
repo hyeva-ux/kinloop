@@ -14,27 +14,27 @@ Built in a day for the Encode Club Wellness Hackathon. 4th place overall.
 
 ```mermaid
 flowchart TD
-    A([Morning: Kinloop rings Mum's phone]) --> B{Does she say "answer"<br/>within 20 seconds?}
+    A(["Morning: Kinloop rings Mum's phone"]) --> B{"Does she say 'answer'<br/>within 20 seconds?"}
     B -- "No: try again, up to 3 calls" --> A
-    B -- "No answer after 3 calls" --> X[Telegram: family alerted now]
-    B -- Yes --> C[Voice call with Kinloop<br/>ElevenLabs]
-    C -- "Can't read the box" --> P[Photo of the box<br/>read by Gemma]
+    B -- "No answer after 3 calls" --> X["Telegram: family alerted now"]
+    B -- "Yes" --> C["Voice call with Kinloop<br/>ElevenLabs"]
+    C -- "Can't read the box" --> P["Photo of the box<br/>read by Gemma"]
     P --> C
-    C -- "Chest pain, a fall, ..." --> E[Tell her to call 999<br/>and alert the family]
-    C --> D[Reading the call<br/>Gemma: how she is + needs]
-    D --> M1[Telegram message 1<br/>how she is + numbered follow-ups]
-    D --> S[Shopping]
-    D --> R[Refill and other jobs]
-    S --> SH{Total within the family's<br/>pre-approved limit?}
-    SH -- Yes --> O[Demo shop: basket, pay,<br/>order, delivery slot]
-    SH -- No --> J[Ask the family to approve]
-    R --> W[H Company web agent<br/>finds the nearest pharmacy and hours]
-    O --> M2[Telegram message 2<br/>what's ordered + who does what]
+    C -- "Chest pain, a fall, ..." --> E["Tell her to call 999<br/>and alert the family"]
+    C --> D["Reading the call<br/>Gemma: how she is and what she needs"]
+    D --> M1["Telegram message 1<br/>how she is and numbered follow-ups"]
+    D --> S["Shopping"]
+    D --> R["Refill and other jobs"]
+    S --> SH{"Total within the family's<br/>pre-approved limit?"}
+    SH -- "Yes" --> O["Demo shop: basket, pay,<br/>order, delivery slot"]
+    SH -- "No" --> J["Ask the family to approve"]
+    R --> W["H Company web agent<br/>finds the nearest pharmacy and hours"]
+    O --> M2["Telegram message 2<br/>what's ordered and who does what"]
     J --> M2
     W --> M2
-    M2 --> T[Family taps<br/>"I'll collect it"]
-    M2 --> Q[Family can ask Kinloop<br/>questions in the group]
-    M2 --> CB([Kinloop rings Mum back<br/>with the update])
+    M2 --> T["Family taps<br/>I'll collect it"]
+    M2 --> Q["Family can ask Kinloop<br/>questions in the group"]
+    M2 --> CB(["Kinloop rings Mum back<br/>with the update"])
 ```
 
 ## The loop
