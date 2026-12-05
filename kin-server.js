@@ -5,7 +5,7 @@ const crypto = require('crypto'), fs = require('fs'), path = require('path');
 const K = require('./kin.js');
 
 module.exports = function (deps, askModel) {
-  const sessions = new Map(), hits = new Map();
+  const sessions = new Map(), hits = new Map(); let lastTg = '';
   const env = () => deps.env, now = () => deps.now();
   const fail = (status, say) => Object.assign(new Error(say), { status, say });
   const tgSecret = () => crypto.createHash('sha256').update('kinloop:' + (env().TELEGRAM_BOT_TOKEN || '')).digest('hex').slice(0, 32);
@@ -19,7 +19,7 @@ module.exports = function (deps, askModel) {
   async function telegram(method, payload, form) {
     const token = env().TELEGRAM_BOT_TOKEN; if (!token) throw fail(503, 'The family group is not connected yet.');
     const res = await deps.fetch('https://api.telegram.org/bot' + token + '/' + method, form ? { method: 'POST', body: form, signal: AbortSignal.timeout(20000) } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
-    const j = await res.json().catch(() => ({})); if (!res.ok || j.ok === false) { console.log('Telegram refused', method, res.status, j.description); throw fail(502, 'Telegram refused the message: ' + String(j.description || res.status).slice(0, 160)); } return j.result;
+    const j = await res.json().catch(() => ({})); if (!res.ok || j.ok === false) { console.log('Telegram refused', method, res.status, j.description); lastTg = method + ': ' + String(j.description || res.status).slice(0, 160); throw fail(502, 'Telegram refused the message: ' + String(j.description || res.status).slice(0, 160)); } return j.result;
   }
   // The family group. One note when the jobs are given out, one message to the right person when their agent has finished, and one when Margaret has been told.
   const short = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1).replace(/[\s,]+\S*$/, '') + '…' : t; };
@@ -86,7 +86,7 @@ module.exports = function (deps, askModel) {
     setTimeout(() => tell(plain), 15000); askModel(K.reportPrompt(s.parent, s.tasks), 200).then(v => tell(K.cleanReport(v, plain)), () => tell(plain)); }
 
   const routes = {
-    config: async () => ({ agentId: /^[A-Za-z0-9_]{8,64}$/.test(env().ELEVENLABS_AGENT_ID || '') ? env().ELEVENLABS_AGENT_ID : '', telegram: !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID), bot: !!env().TELEGRAM_BOT_TOKEN, model: !!env().FEATHERLESS_API_KEY, agents: !!env().HAI_API_KEY }),
+    config: async () => ({ agentId: /^[A-Za-z0-9_]{8,64}$/.test(env().ELEVENLABS_AGENT_ID || '') ? env().ELEVENLABS_AGENT_ID : '', telegram: !!(env().TELEGRAM_BOT_TOKEN && env().TELEGRAM_CHAT_ID), bot: !!env().TELEGRAM_BOT_TOKEN, model: !!env().FEATHERLESS_API_KEY, agents: !!env().HAI_API_KEY, groupError: lastTg }),
     session: async (b, ip) => { limit(ip, 'session', 80); sweep(); const id = crypto.randomBytes(9).toString('hex'), family = K.cleanFamily(b.family); if (!family.length) throw fail(400, 'Add at least one family member.');
       sessions.set(id, { id, at: now(), state: 'waiting', parent: String(b.parent || 'Mum').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'Mum', child: String(b.child || '').replace(/[^\p{L} '\-]/gu, '').trim().slice(0, 24) || 'your family', family, history: K.cleanHistory(b.history, now()), sample: b.sample === true, postcode: K.cleanPostcode(b.postcode), quiet: b.quiet === true, shopLimit: Math.max(0, Math.min(200, Math.round(+b.shopLimit) || 0)), usuals: K.cleanUsuals(b.usuals), played: b.played === true, turns: [], photos: [], log: [] }); return { id }; },
     hello: async b => { const s = get(b.s); return { parent: s.parent, child: s.child, state: s.state, last: K.recall(s.history), usuals: s.usuals || 'Not known yet.' }; },
